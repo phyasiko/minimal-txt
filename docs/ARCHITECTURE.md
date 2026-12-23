@@ -1,6 +1,6 @@
 # 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.8（build 10）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.9（build 11）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -54,9 +54,10 @@ MinimalTXTApp
 > v2.8 起取消独立历史页。历史最多 3 条，直接排在同一个 `UITextView` 的正文上方，
 > 像一份很长的文档把上一段藏在首页上方：初始停在「正文顶部」，往下拉就把历史顶出来。
 
-- 结构：`textView.text = history.map { $0 + "\n\n" }.joined() + text`；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），淡一档颜色（`EditorStyle.historyColor`），正文用默认色；
-- 初始位置：`bodyTopOffset` = 历史块排版高度 + `textContainerInset.top - adjustedContentInset.top`；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
-- 下拉露历史：`scrollViewDidScroll` 里 `revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，过 60pt 给一次 `.light`；松手 `scrollViewDidEndDragging`：露出 ≥ 历史块高度 45% → 吸附到历史顶部（`contentOffset.y = -inset.top`）+ `.rigid`；否则弹回正文顶部。吸附用 `EditorStyle.pageAnimation`（`interactiveSpring`，减弱动态效果时改 dissolve）；
+- 结构：`textView.text = String(repeating: "\n", count: 12) + history.map { $0 + "\n\n" }.joined() + text`（开头 12 行空行是「虚空」留白，历史完全拉出后继续下拉才露出）；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），淡一档颜色（`EditorStyle.historyColor`），正文用默认色；
+- 初始位置：`bodyTopOffset` = 前缀排版高度 + `textContainerInset.top - adjustedContentInset.top`；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
+- 短文本也要能藏：`updateHistoryBottomInset` 在 `SoftEdgeTextView.extraBottomInset` 上补底部滚动余量，使 `bodyTopOffset` 一定可达（否则 UIScrollView 会把 offset 夹回内容顶部，历史就露在首页了）；向上拖出正文底部 / 未拉满就松手，由 `clampScrollToReadingRange` 弹回；
+- 下拉露历史：`scrollViewDidScroll` 里 `revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，过 60pt 给一次 `.light`；松手 `scrollViewDidEndDragging`：露出 ≥ 历史块高度 45% → 吸附到历史顶部（`historyTopOffset` = 留白高度 + inset.top − adjustedTop）+ `.rigid`；否则弹回正文顶部。吸附用 UIKit 弹簧 `UIView.animate(...usingSpringWithDamping: 0.74...)`（减弱动态效果时改 0.2s 淡动）；
 - 仅在「拖拽起手点在正文顶部 4pt 内」才判定为下拉出历史，长文正常滚动绝不误触；
 - 无历史时不下拉；新内容收录（`scrollTopToken`）回到正文顶部；
 - 写回：`textViewDidChange` 只取 `prefixLength` 之后的正文写回 `store.text`，不在输入中重套属性（避免打断中文输入法组合态）。
@@ -64,7 +65,7 @@ MinimalTXTApp
 ## 5. 编辑菜单（任意位置长按 + 层级菜单）
 
 - 有两套官方入口，共用 `buildMenu(selected:)`：系统原生长按走 `UITextViewDelegate.editMenuForTextIn`（保留选字与拖拽手柄），空白区域长按由 `UILongPressGestureRecognizer` 补位、`UIEditMenuInteraction.presentEditMenu(with:)` 唤出同一菜单。
-- 菜单层级遵循 Apple `UITextInput.editMenu(for:suggestedActions:)` / `UIEditMenuInteractionDelegate` 的嵌套子菜单规范：一级紧凑条为基础编辑「拷贝 / 剪切 / 粘贴 / 全选」，展开的子菜单里**只有**「大爆炸」「存到文件夹」，不重复基础项。
+- 编辑菜单保持系统默认（不再覆写 `editMenuForTextIn`，也没有「更多」分组）；大爆炸与保存文件由键盘上方三枚胶囊提供（v2.9 起）。
 - 基础编辑通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）；有意忽略 `suggestedActions`，彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。「拷贝 / 剪切」执行后调用 `syncPasteboardChangeCount()`，避免下次进前台误收录。
 
 > 不用 `UIAction.Identifier.copy` 等常量：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，直接引用会在编译期报错。

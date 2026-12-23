@@ -271,19 +271,18 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         addSubview(scrollView)
 
         contentView.backgroundColor = .clear
-        contentView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.translatesAutoresizingMaskIntoConstraints = true
         scrollView.addSubview(contentView)
 
+        // 只约束滚动容器自身；内容用 frame + contentSize 手动布局。
+        // 曾把 contentView 的 top/bottom 约束到 contentLayoutGuide，但它的子视图（词块）
+        // 是按 frame 排的、没有任何 Auto Layout 约束，Auto Layout 会把内容高度算成 0，
+        // contentSize 被重置 → 词块区滚不动（这就是上一版上下滑不动的根因）。
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            contentView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            contentView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            contentView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            contentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
         // 选中：按下就定位到词，划动距离超过阈值后扩选
@@ -294,10 +293,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         scrollView.addGestureRecognizer(select)
         selectGesture = select
 
-        // 关键修复：系统 sheet 的「下拉收面板」手势会抢走词块的纵向滑动。
-        // 让 scrollView 自己的 pan 要求系统 sheet 的 pan 等它先失败（shouldBeRequiredToFailBy），
-        // 这样纵向拖动优先由词块区滚动；滚到底后 UIScrollView 会自动把多出来的手势交还给 sheet。
-        scrollView.panGestureRecognizer.delegate = self
     }
 
     // MARK: - 数据
@@ -359,8 +354,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let width = bounds.width
         guard width > 1 else { return }
-        let heightChanged = abs(lastLayoutBottomInset - bottomInset) > 0.5
-        guard abs(width - layoutWidth) > 0.5 || chipFrames.isEmpty || heightChanged else { return }
         layoutWidth = width
         lastLayoutBottomInset = bottomInset
 
@@ -391,8 +384,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         if rowHeight > 0 {
             y += rowHeight
         }
-        let contentHeight = y + bottomInset + 20
-        let target = CGSize(width: width, height: max(contentHeight, 0))
+        let contentHeight = max(y + bottomInset + 20, 0)
+        contentView.frame = CGRect(x: 0, y: 0, width: width, height: contentHeight)
+        let target = CGSize(width: width, height: contentHeight)
         if scrollView.contentSize != target {
             scrollView.contentSize = target
         }
@@ -475,14 +469,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             return true
         }
         return false
-    }
-
-    /// 只有 scrollView 的滚动 pan 要求「系统 sheet 的拖动」先失败——
-    /// 这样纵向滑动先由词块区滚动处理；滚到底后 UIScrollView 会把手势交还 sheet。
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === scrollView.panGestureRecognizer
-            && otherGestureRecognizer !== selectGesture
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；历史最多 3 条，作为只读前缀排在正文上方，在首页下拉实时滑出。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.8 (build 10)`，显示名 `落纸`。
+当前版本 `2.9 (build 11)`，显示名 `落纸`。
 
 ---
 
@@ -304,6 +304,8 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | B9 | **引用类型的持有与清理** | 弹窗控制器放 `@State` 持有；dismiss 回调里置 nil；闭包用 `[weak self]` 防循环 | `bangController` + `BigBangSheetController` 自任代理 |
 | B10 | **访问级别** | 被另一文件用的类型不能是 `private`/`fileprivate`，否则 `cannot find type` | `BigBangSheetController` 被 `RootView` 引用，必须 internal |
 | B11 | **SwiftUI struct 里不能 `[weak self]`** | `View` 是 struct，`weak` 只能用于 class / 类约束协议；回调改成捕获类成员（如 `store`）或不用 weak，别对着 `self` 写 `[weak self]` | `RootView` 的 `controller.onCopyDone = { [weak self] ... }` → `'weak' may only be applied to class and class-bound protocol types, not 'RootView'` |
+| B12 | **不要覆盖 `UIScrollView.panGestureRecognizer.delegate`，也不要对系统 sheet 的 pan 造 failure requirement** | UIScrollView 在系统 sheet 里的 pan delegate 由 UIKit 管理；改成自己的对象 + `shouldBeRequiredToFailBy` 返回 true 会与 sheet 的 pan 形成冲突 → 运行时闪退（v2.8 用户点大爆炸即闪退）。纵向滚不动要查自己的 contentSize，不要动系统手势 | v2.8 崩溃，v2.9 回退 |
+| B13 | **`UIScrollView` 用 `contentLayoutGuide` 约束子视图时，内容高度必须由 Auto Layout 能算出** | 子视图若是手动 frame（label 没有约束），contentView 高度被算成 0 → `contentSize` 被重置成 0 → 滚不动。要么全约束，要么全手动：给 scrollView 只约束四边，`contentView.frame` 与 `contentSize` 在 `layoutSubviews` 里设 | 大爆炸词块区 v2.7「上下滑不动」的根因 |
 
 ### C. 逻辑层必查（不是编译错，但会被用户打回）
 
@@ -345,6 +347,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 做法：`git show 87c1ee5:<path> > <path>` 把 `RootView.swift`、`EditorView.swift`、`BigBang.swift` 还原到 v2.5；`BigBangSheet.swift` 保留当前（原生 sheet）；`NoteStore.swift` 在 v2.5 基础上改 `history`。
 - 回退之后必须重新适配：v2.5 的 `RootView` 调 `BigBangOverlay`/`bangPayload`/`BangAction`，而 `BigBangSheet.swift` 已是 `BigBangSheetController` + `BangAction` 已删 → 必须把 `RootView` 的大爆炸入口重新接到 `presentBigBang(chips:)`（`topViewController()` + `present`），否则编译必挂。
 - 教训：`git show old:file > file` 回退后，立刻 `grep -rn "旧类型名"` 找跨文件残留（本轮的 `BigBangOverlay`、`BangAction`、`isShowingHistory`、`previousText`）。
+
+### 38. 「点击大爆炸直接闪退」= v2.8 覆盖了系统 sheet 内 UIScrollView 的 pan delegate
+- 现象：v2.7 弹窗正常（只纵向滚不动），v2.8 build 10 一点大爆炸就闪退。
+- 根因定位：对比 v2.7→v2.8 的 `BigBangSheet.swift`，只有手势三处改动：`scrollView.panGestureRecognizer.delegate = self`、`shouldBeRequiredToFailBy`、`shouldRecognizeSimultaneouslyWith` 细化。v2.7 已跑过，故锁定手势。恢复 v2.7 手势后，「上下滑不动」的真因其实是 `contentView` 用 `contentLayoutGuide` 约束 + 子视图 frame 布局 → AutoLayout 把 contentView 高度算成 0 → `contentSize = 0`，根本滚不起来，误判为「sheet 抢手势」。
+- 教训：怀疑系统手势前，先确认自己的滚动视图 `contentSize` 是否 > bounds（打印/推演约束）。系统控件内部管理的 delegate 不碰；要调关系也只在**自己创建**的手势上做。
+
+### 39. 短文本让「历史藏在正文上方」失效：UIScrollView 会把 contentOffset 夹回内容顶部
+- 现象：历史改成正文上方前缀后，正文不足一屏时首页顶部仍露出历史（内容高度 < 视口，`contentOffset` 被 clamp 到内容顶部）。
+- 解法：给 `SoftEdgeTextView` 加 `extraBottomInset`，按 `bodyTopOffset + bounds.height - contentHeight` 补底部滚动余量，让 `bodyTopOffset` 始终可达；同步在 `layoutSubviews` 里重算并回位；往上滚出正文/未拉满松手由 `clampScrollToReadingRange` 弹回；可见高度计算要排除这段余量。
+- 历史块前加 12 行空行当「虚空」留白（`historySpacerLines`），`historyTopOffset` 要减去留白高度（停靠位），`historyHeight = bodyTopOffset - historyTopOffset`。
+- 吸附改用 UIKit 弹簧 `UIView.animate(...usingSpringWithDamping:)`（SwiftUI `withAnimation` 对 `setContentOffset(animated:)` 不起作用）。
 
 ## 六、新的提问给轮转后的自己
 
