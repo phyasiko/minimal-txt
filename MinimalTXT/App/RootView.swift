@@ -126,7 +126,7 @@ struct RootView: View {
         }
         // 默认打开本 App 的「文稿」目录（即沙盒 Documents，用户可在文件 App 里看到），
         // 再自己往上选文件夹；iOS 17+ 才有这个修饰符，正好对上部署目标。
-        .fileDialogDefaultDirectory(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        .fileDialogDefaultDirectory(Self.documentsDirectory)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -151,6 +151,14 @@ struct RootView: View {
         .onAppear {
             store.captureClipboardIfNeeded()
         }
+    }
+
+    /// `fileDialogDefaultDirectory(_:)` 的入参是 `URL?`（iOS 17 起）：
+    /// `urls(for:in:).first` 返回的是 `URL?`，直接传会让类型推断落在可选上；
+    /// 这里显式给一个确定存在的 `URL`（取不到就退回文档目录根，同样非可选）。
+    private static var documentsDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory())
     }
 
     // MARK: - 大爆炸
