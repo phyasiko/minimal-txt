@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 17）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 18）
 
-> 显示名「落纸」，版本 3.1（build 17）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 18）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -98,6 +98,7 @@ MinimalTXTApp
   - v3.1 build 17：`RootView` 删掉手算的 `keyboardInset`，底部 overlay 只留 `.padding(.bottom, bangButtonMargin)`，按钮上移完全交给 SwiftUI 键盘安全区避让（修复 build 15/16 因「SwiftUI 避让 + 手算 inset」双重上移，导致键盘升起后按钮飞到屏幕上部的问题）；键盘观察器简化为 `KeyboardVisibilityObserver`（只维护 `visible` 布尔，`window.convert(frame, from: nil)` 算遮挡高度，驱动按钮双态图标）；词块改窄扁：`chipMinHeight 44→30`、左右 padding `10/5→7/5`、`spacing 6→5`、`lineSpacing 7→5`、`cornerRadius 9→7`（15pt 字下单字约 29×30pt 近窄正方形）；`ChipBoardView.handleSelect` 由「与基线 XOR 翻转」改为按起手词状态分模式：`.began` 记 `dragRemoving = picked.contains(anchorID)`，`.changed` 添加模式 `formUnion(path)`、取消模式 `subtract(path)`，与已选重合不再被取消。
   - 注：v3.1 build 15 的 `KeyboardInsetObserver` 描述已被 build 17 取代（见上一条），历史记录保留。
 
+  - v3.1 build 18：`ChipBoardView.updateEdgeFade()` 改为固定柔和渐隐（`CAGradientLayer` mask，`topStop = 14/height`、`bottomStop = 1 - 22/height`），不再按 `contentSize`/`contentOffset` 判断「是否可滚」来收起（修复内容不足一屏时上滑失去边缘模糊过渡的问题）。
 ## 8. 自检：容易出错的地方
 
 | 风险点 | 处理 |

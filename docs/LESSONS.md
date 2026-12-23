@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 17)`，显示名 `落纸`。
+当前版本 `3.1 (build 18)`，显示名 `落纸`。
 
 ---
 
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 17`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 18`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -444,6 +444,12 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 划选语义：原 `formSymmetricDifference(path)` 与已有选中互斥翻转，导致先选一段、再划另一段与已选重合时会被取消。改为**按起手词状态分模式**：`.began` 时记 `dragRemoving = picked.contains(anchorID)`；`.changed` 时添加模式（起点未选）`baseline.formUnion(path)`、取消模式（起点已选）`baseline.subtract(path)`；回划路径缩短仍按同模式恢复 baseline。点按 toggle 不变（点已选取消、点未选选中）。
 - 版本：3.1 build 17（两处 `CURRENT_PROJECT_VERSION=17`）。本轮用户未说「推送/编译/构建」，只改代码+文档。
 - 风险：按钮位置依赖 SwiftUI 键盘安全区避让，若在 iOS 26 上 overlay 不随键盘上移（罕见，例如外层忽略键盘安全区），需改为 `.ignoresSafeArea(.keyboard)` + 手算 inset 的单一来源方案；词块变矮后点击/划选命中区仍够用（30pt 高 + 2pt 容差），但需真机确认手感。
+
+### 52. v3.1 build 18：大爆炸边缘柔和过渡不再依赖「内容填满」才出现
+- 用户反馈：大爆炸弹窗文字没填满那半个弹窗时，往上滑就失去边缘模糊过渡；填满窗口时才有。根因：`ChipBoardView.updateEdgeFade()` 在 build 13 后改成「按可滚动性只保留可滚侧」——`maxOffset = contentSize.height - bounds.height`，内容不足一屏时 `scrollable == false`，`topFade`/`bottomFade` 都归 0 → mask 变成全黑（无任何渐隐）；且到顶/到底也会把过渡归零（用户想要的是固定柔和边缘）。
+- 修法：改成固定柔和渐隐（同首页 `SoftEdgeTextView` 的 `CAGradientLayer` mask 做法）：`topStop = 14 / height`、`bottomStop = 1 - 22 / height`，不再看 `contentOffset`/`maxOffset`，与内容高度、滚动位置无关。
+- 版本：3.1 build 18。本轮用户未说「推送/编译/构建」，只改代码+文档。
+- 风险/验证点：短内容时首行/末行也会被淡淡渐隐（与首页一致，可接受）；真机确认没填满时上滑底部过渡仍清晰、填满时上下都过渡。
 
 ## 六、新的提问给轮转后的自己
 

@@ -690,23 +690,18 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         updateEdgeFade()
     }
 
-    /// 词块区上下边缘的渐隐：只在「还有内容可滚」的一侧出现（iOS 26 系统滚边效果的做法）；
-    /// 滚到顶/底或内容不足一屏时自动收掉，避免首行/末行被白白淡掉。
+    /// 词块区上下边缘的固定柔和渐隐（与首页 `SoftEdgeTextView` 同款做法）：
+    /// 不再随「是否可滚动」或滚动位置收起——内容没填满半屏时，往上滑也能看到边缘模糊过渡。
     private func updateEdgeFade() {
         let size = bounds.size
         guard size.height > 1 else { return }
-        let offset = max(scrollView.contentOffset.y, 0)
-        let maxOffset = max(scrollView.contentSize.height - size.height, 0)
-        let scrollable = maxOffset > 0.5
-        let topFade: CGFloat = scrollable ? min(14, offset) : 0
-        let bottomFade: CGFloat = scrollable ? min(22, max(maxOffset - offset, 0)) : 0
+        let height = size.height
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edgeFadeLayer.frame = bounds
-        let height = size.height
-        let topStop = topFade <= 0 ? 0 : min(topFade / height, 0.45)
-        let bottomStop = bottomFade <= 0 ? 1 : max(1 - bottomFade / height, topStop)
+        let topStop = min(14 / height, 0.45)
+        let bottomStop = max(1 - 22 / height, topStop)
         edgeFadeLayer.locations = [0, NSNumber(value: topStop), NSNumber(value: bottomStop), 1]
         CATransaction.commit()
     }
