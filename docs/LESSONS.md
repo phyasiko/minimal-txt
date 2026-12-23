@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 15)`，显示名 `落纸`。
+当前版本 `3.1 (build 16)`，显示名 `落纸`。
 
 ---
 
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 15`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 16`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -424,6 +424,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 点按 toggle 根因：原逻辑靠划选 `pan` 的 `.ended` 且位移 <6pt 判断点按；但 `UIPanGestureRecognizer` 需要位移才进 `.began/.changed/.ended`，纯点按拿不到 `.ended` → 点已选词取消不了。改法：`scrollView` 上加独立 `UITapGestureRecognizer`（`numberOfTapsRequired=1`、`cancelsTouchesInView=false`、`delegate=self`），`handleTap` 用 `gesture.location(in: contentView)` + `chipID(at:)` 命中后 toggle `picked` 并 `onSetPicked`；`handleSelect` 的 `.ended` 只 `endSelection()` 不再 toggle。
 - 划选连续 `.changed`：先本地写 `picked = target` 再 `onSetPicked`，保证 SwiftUI 回灌前下一次 `.changed` 读到最新基线；路径 = `anchor..当前词` 与 `pickedBeforeDrag` 做 XOR（`appliedRange` 去重），回划自动取消。基线语义（已选词划过去会取消、回缩恢复）**未改**，用户要的就是两侧都 toggle。
 - 版本：3.1 build 15（两处 `CURRENT_PROJECT_VERSION=15`）。本轮用户未说「推送/编译」，只改代码+文档、未 commit/push/触发构建。
+
+### 50. v3.1 build 16：内容区拖动不再带动弹窗 + 按钮键盘态切「收起键盘」
+- 用户复测 build 15 仍出现：大爆炸弹窗里手指按着词块区往下拉，整块面板（白卡）跟着往下滑再弹回。根因：`isModalInPresentation = true` 只禁「关闭」，系统 sheet 自带的阻尼拖动 pan 仍会接管词块区起手的纵向拖动（`isModalInPresentation` 下松手弹回，但过程中面板确实整体下移）。`alwaysBounceVertical = true` 不足以让滚动视图抢到手势。
+- 修法：新增 `ContentVerticalDragBlock`（挂在 `ChipBoardView` 上、即词块滚动视图所在视图），是只负责手势仲裁、不做位移的 `UIPanGestureRecognizer`：
+  - `gestureRecognizerShouldBegin` 仅在纵向为主（`abs(t.y) >= abs(t.x)`）时启动；
+  - `shouldRecognizeSimultaneouslyWith` 只放行词块自己的滚动 pan、横向划选 pan、点按 tap；
+  - `shouldBeRequiredToFailBy` 让**不在同一视图上的其它 pan**（系统 sheet 拖动 pan）必须等它失败才能开始 → 拦截器 begun 后系统拖动不启动，面板不动；
+  - 不替换系统 sheet drag pan 的 delegate/target/failure requirement（v2.8 闪退教训），只在 `viewDidAppear` 与 `viewDidLayoutSubviews` 幂等挂一次（`contentBlock` 判空）。
+- 按钮双态（`RootView`）：`KeyboardInsetObserver` 新增 `@Binding var visible: Bool`（`inset > 1` 即键盘可见，`keyboardWillHide` 置 false）。键盘收起时按钮显示 `sparkles` → 点开大爆炸；键盘升起后 `ZStack` 内两图标交叉淡入缩放旋转（0.22s，减弱动态用 0.15s），变为 `keyboard.chevron.compact.down`（收起键盘向下图标），点击 `store.textView?.resignFirstResponder()` 收键盘；`accessibilityLabel` 随态切换「大爆炸 / 收起键盘」。
+- 风险/待真机确认：拦截器是否真能压住系统 sheet 拖动（若 `shouldBeRequiredToFailBy` 对手势关系的规则在 iOS 26 未生效，面板可能仍会跟手滑一下再弹回）；横向划选与点按是否仍正常（已放行白名单）；键盘弹出/收起过程中图标切换与按钮上移的动画是否顺。
+- 版本：3.1 build 16（两处 `CURRENT_PROJECT_VERSION=16`）。本轮用户未说「推送/编译/构建」，只改代码+文档。
 
 ## 六、新的提问给轮转后的自己
 

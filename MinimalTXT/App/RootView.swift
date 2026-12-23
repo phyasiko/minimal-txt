@@ -17,6 +17,8 @@ struct RootView: View {
 
     /// 键盘顶边距屏幕底部的距离（0 = 键盘未弹出）：用于让右下角大爆炸按钮跟随键盘上移。
     @State private var keyboardInset: CGFloat = 0
+    /// 键盘是否可见：驱动按钮在「大爆炸」与「收起键盘」两态之间切换。
+    @State private var keyboardVisible = false
 
     /// 悬浮大爆炸按钮的直径与边距（HIG：触控目标不小于 44×44pt）
     private let bangButtonSize: CGFloat = 54
@@ -87,21 +89,37 @@ struct RootView: View {
         .onAppear {
             store.captureClipboardIfNeeded()
         }
-        .modifier(KeyboardInsetObserver(inset: $keyboardInset))
+        .modifier(KeyboardInsetObserver(inset: $keyboardInset, visible: $keyboardVisible))
     }
 
-    /// 右下角圆形悬浮大爆炸按钮（跟随键盘上移）
+    /// 右下角圆形悬浮按钮（跟随键盘上移）：
+    /// - 键盘收起（首页无键盘）：显示「大爆炸」图标，点击打开大爆炸；
+    /// - 键盘升起：逐渐切换成「收起键盘」的向下图标，点击让键盘消失。
     private var bangButton: some View {
-        Button {
-            openBigBang("")
+        let keyboardShown = keyboardVisible
+        return Button {
+            if keyboardShown {
+                store.textView?.resignFirstResponder()
+            } else {
+                openBigBang("")
+            }
         } label: {
-            Image(systemName: "sparkles")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: bangButtonSize, height: bangButtonSize)
+            ZStack {
+                Image(systemName: "sparkles")
+                    .opacity(keyboardShown ? 0 : 1)
+                    .scaleEffect(keyboardShown ? 0.6 : 1)
+                    .rotationEffect(.degrees(keyboardShown ? -25 : 0))
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .opacity(keyboardShown ? 1 : 0)
+                    .scaleEffect(keyboardShown ? 1 : 0.6)
+            }
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: bangButtonSize, height: bangButtonSize)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .easeInOut(duration: 0.22), value: keyboardShown)
         }
         .modifier(BangButtonSurface())
-        .accessibilityLabel("大爆炸")
+        .accessibilityLabel(keyboardShown ? "收起键盘" : "大爆炸")
     }
 
     // MARK: - 大爆炸
@@ -182,6 +200,7 @@ private struct BangButtonSurface: ViewModifier {
 /// 键盘弹出时按钮随之上移，收起时回到原位。
 private struct KeyboardInsetObserver: ViewModifier {
     @Binding var inset: CGFloat
+    @Binding var visible: Bool
 
     func body(content: Content) -> some View {
         content
@@ -190,6 +209,7 @@ private struct KeyboardInsetObserver: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 inset = 0
+                visible = false
             }
     }
 
@@ -206,6 +226,10 @@ private struct KeyboardInsetObserver: ViewModifier {
         let value = max(keyboardHeight - window.safeAreaInsets.bottom, 0)
         if abs(value - inset) > 0.5 {
             inset = value
+        }
+        let shown = value > 1
+        if shown != visible {
+            visible = shown
         }
     }
 

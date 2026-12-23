@@ -155,6 +155,9 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     private let shieldTap = UITapGestureRecognizer()
     /// 顶部标题栏专用的拖动切换手势（自持引用；不替换系统 sheet 手势的 delegate）
     private var dragFilter: HeaderDragFilter?
+    /// 面板内容区“拖动拦截器”：让内容区的纵向拖动留在词块滚动视图里，
+    /// 不让系统 sheet 的阻尼拖动手势把整块面板带着上下滑。
+    private var contentBlock: ContentVerticalDragBlock?
 
     init(chips: [BangChip]) {
         hosting = UIHostingController(
@@ -199,7 +202,14 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         presentationController?.delegate = self
         onKeyboardLock?(true)
         installWindowShieldIfNeeded()
+        installContentDragBlockIfNeeded()
         configureSystemDragPanIfNeeded()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // SwiftUI 承载内容首次布局可能晚于 viewDidAppear：布局后补挂一次（幂等）。
+        installContentDragBlockIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -258,6 +268,31 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         dismiss(animated: true) { [weak self] in
             self?.onDismissed?()
         }
+    }
+
+    // MARK: - 词块区纵向拖动拦截（不让面板随内容区下拉一起滑）
+
+    /// 在词块滚动视图上挂「纵向拖动拦截器」：纵向拖只滚词块、到顶自己回弹，
+    /// 系统 sheet 的阻尼拖动会被手势仲裁压掉，面板不再跟着内容区上下滑。
+    private func installContentDragBlockIfNeeded() {
+        guard contentBlock == nil,
+              let board = findChipBoard(in: view)
+        else { return }
+        let block = ContentVerticalDragBlock()
+        block.allowedScrollPan = board.scrollPanGesture
+        block.allowedSelectPan = board.selectPanGesture
+        block.allowedTap = board.tapGestureRecognizer
+        block.attach(to: board)
+        contentBlock = block
+    }
+
+    /// 在视图树里找到 SwiftUI 承载出来的 `ChipBoardView`（词块滚动区）。
+    private func findChipBoard(in root: UIView) -> ChipBoardView? {
+        if let board = root as? ChipBoardView { return board }
+        for child in root.subviews {
+            if let found = findChipBoard(in: child) { return found }
+        }
+        return nil
     }
 
     // MARK: - 仅顶部标题栏可拖动 sheet
@@ -366,6 +401,76 @@ final class HeaderDragFilter: NSObject, UIGestureRecognizerDelegate {
     }
 }
 
+/// 词块区的「纵向拖动拦截器」：挂在词块滚动视图上。
+/// 它在纵向拖动时进入 began 状态，本身不做任何位移，只靠手势仲裁把系统 sheet 自带的
+/// 阻尼拖动「压掉」（拦截器优先识别、系统拖动手势不得与之并发），同时用
+/// `shouldRecognizeSimultaneouslyWith` 放行词块滚动视图自己的 pan 与横向划选 pan：
+/// - 纵向拖 = 词块滚动/到顶回弹（仍然滚动，但不再把面板拖下去）；
+/// - 横向拖 = 划选（原样工作）；
+/// - 点按 = toggle（原样工作）。
+/// 注意：不改系统 sheet drag pan 的 delegate / target / failure requirement（v2.8 闪退教训）。
+final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
+    let pan = UIPanGestureRecognizer()
+    /// 放行并发的手势：词块滚动视图自己的 `panGestureRecognizer`，以及横向划选用的 pan。
+    weak var allowedScrollPan: UIGestureRecognizer?
+    weak var allowedSelectPan: UIGestureRecognizer?
+    /// 点按手势：tap 本身与 pan 不冲突，但保守起见一并放行。
+    weak var allowedTap: UIGestureRecognizer?
+
+    init() {
+        super.init()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+    }
+
+    /// 挂到词块滚动视图上：起手位置天然是词块内容区，不会碰到标题栏与「复制」按钮。
+    func attach(to view: UIView) {
+        view.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === pan, let view = pan.view else { return false }
+        let t = pan.translation(in: view)
+        // 纵向为主才拦截；横向留给划选/点按。
+        return abs(t.y) >= abs(t.x)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 只放行词块区自己的手势：
+        // - scrollView 的 pan：纵向滚动/回弹照常；
+        // - 横向划选的 select pan：横向划选照常（它不参与纵向拖动，不会带走面板）。
+        // 系统 sheet 的拖动手势不并发 → 被拦截器压制，面板不会被词块区拖动带走。
+        if let allowed = allowedScrollPan, otherGestureRecognizer === allowed { return true }
+        if let select = allowedSelectPan, otherGestureRecognizer === select { return true }
+        if let tap = allowedTap, otherGestureRecognizer === tap { return true }
+        return false
+    }
+
+    /// 让「外部的」pan（尤其是系统 sheet 的拖动 pan）必须等拦截器失败后才能开始：
+    /// 拦截器进入 began 后，系统拖动 pan 就不会启动 → 面板不会被内容区拖动带走。
+    /// 白名单内的词块手势（滚动 pan / 划选 pan / 点按）不受影响。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === pan else { return false }
+        if otherGestureRecognizer === allowedScrollPan
+            || otherGestureRecognizer === allowedSelectPan
+            || otherGestureRecognizer === allowedTap {
+            return false
+        }
+        // 只约束「不在词块滚动视图上的 pan」（系统 sheet 的拖动手势挂在容器/呈现视图上，
+        // 或挂在被拖动视图上）；同一视图上的手势不管，避免和滚动视图自己的 pan 互相卡死。
+        guard otherGestureRecognizer is UIPanGestureRecognizer,
+              otherGestureRecognizer !== pan,
+              otherGestureRecognizer.view !== pan.view
+        else { return false }
+        return true
+    }
+}
+
 // MARK: - 词区块（UIScrollView 承载，点按/划动逐词选中）
 
 /// 词块的「大爆炸」区域：
@@ -399,6 +504,13 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private var appliedRange: Set<Int> = []
     private weak var selectGesture: UIPanGestureRecognizer?
     private weak var tapGesture: UITapGestureRecognizer?
+
+    /// 词块滚动视图的 pan（供词块区拖动拦截器做并发白名单；不暴露 scrollView 本身）
+    var scrollPanGesture: UIGestureRecognizer { scrollView.panGestureRecognizer }
+    /// 横向划选手势（同上，白名单放行）
+    var selectPanGesture: UIGestureRecognizer? { selectGesture }
+    /// 点按手势（同上，白名单放行）
+    var tapGestureRecognizer: UIGestureRecognizer? { tapGesture }
 
     var onSetPicked: ((Set<Int>) -> Void)?
     var onScroll: ((CGFloat, CGFloat) -> Void)?
