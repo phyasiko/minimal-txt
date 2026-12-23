@@ -15,9 +15,9 @@ struct RootView: View {
     /// 大爆炸弹窗（系统原生 sheet）已 present 时持有它，防止重复弹出
     @State private var bangController: BigBangSheetController?
 
-    /// 键盘顶边距屏幕底部的距离（0 = 键盘未弹出）：用于让右下角大爆炸按钮跟随键盘上移。
-    @State private var keyboardInset: CGFloat = 0
     /// 键盘是否可见：驱动按钮在「大爆炸」与「收起键盘」两态之间切换。
+    /// 按钮的上下位置交给 SwiftUI 自带的键盘安全区避让（overlay 贴底，键盘升起时自动抬到键盘上方），
+    /// 不再叠加手算的 keyboardInset，否则会被抬高两次（v3.1 build 17 修正）。
     @State private var keyboardVisible = false
 
     /// 悬浮大爆炸按钮的直径与边距（HIG：触控目标不小于 44×44pt）
@@ -49,9 +49,10 @@ struct RootView: View {
         .overlay(alignment: .bottomTrailing) {
             if bangController == nil {
                 bangButton
-                    // 键盘弹出时按钮跟着抬到键盘上方；键盘收起时贴回底部安全区上方。
+                    // 键盘升起时由系统键盘安全区把整个 overlay 抬到键盘上方，
+                    // 这里只留按钮与「底部安全区 / 键盘顶边」之间 18pt 的呼吸距离。
                     .padding(.trailing, bangButtonMargin)
-                    .padding(.bottom, bangButtonMargin + keyboardInset)
+                    .padding(.bottom, bangButtonMargin)
                     .transition(reduceMotion ? AnyTransition.opacity : .scale(scale: 0.9).combined(with: .opacity))
             }
         }
@@ -69,7 +70,6 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? Animation.easeInOut(duration: 0.20) : .easeOut(duration: 0.22), value: store.toast)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: keyboardInset)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -89,7 +89,7 @@ struct RootView: View {
         .onAppear {
             store.captureClipboardIfNeeded()
         }
-        .modifier(KeyboardInsetObserver(inset: $keyboardInset, visible: $keyboardVisible))
+        .modifier(KeyboardVisibilityObserver(visible: $keyboardVisible))
     }
 
     /// 右下角圆形悬浮按钮（跟随键盘上移）：
@@ -194,43 +194,31 @@ private struct BangButtonSurface: ViewModifier {
     }
 }
 
-// MARK: - 键盘跟随
+// MARK: - 键盘可见性
 
-/// 监听系统键盘的 frame 变化，把「键盘顶边距屏幕底部」的高度写入绑定：
-/// 键盘弹出时按钮随之上移，收起时回到原位。
-private struct KeyboardInsetObserver: ViewModifier {
-    @Binding var inset: CGFloat
+/// 监听系统键盘的 frame 变化，只维护「键盘是否可见」这一个状态（切按钮图标用）；
+/// 按钮本身的上移由 SwiftUI 的键盘安全区避让完成，避免与手算 inset 双重上移。
+private struct KeyboardVisibilityObserver: ViewModifier {
     @Binding var visible: Bool
 
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-                update(with: note)
+                guard let window = keyWindow(),
+                      let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                else { return }
+                let inWindow = window.convert(frame, from: nil)
+                let overlap = max(window.bounds.maxY - inWindow.minY, 0)
+                let shown = overlap > 1
+                if shown != visible {
+                    visible = shown
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                inset = 0
-                visible = false
+                if visible {
+                    visible = false
+                }
             }
-    }
-
-    private func update(with note: Notification) {
-        guard let window = keyWindow(),
-              let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-        else { return }
-        // 键盘 frame 是屏幕坐标：顶边在窗口高度之外（或正好在底边）即视为收起。
-        // SwiftUI 的 bottom 对齐 overlay 本来就在底部安全区上方，所以按钮只需再抬高
-        // 「键盘插入高度 - 底部安全区高度」，正好贴到键盘顶边上方。
-        let keyboardHeight = frame.origin.y >= window.bounds.height
-            ? 0
-            : max(window.bounds.height - frame.origin.y, 0)
-        let value = max(keyboardHeight - window.safeAreaInsets.bottom, 0)
-        if abs(value - inset) > 0.5 {
-            inset = value
-        }
-        let shown = value > 1
-        if shown != visible {
-            visible = shown
-        }
     }
 
     private func keyWindow() -> UIWindow? {

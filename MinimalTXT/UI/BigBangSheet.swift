@@ -476,9 +476,11 @@ final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
 /// 词块的「大爆炸」区域：
 /// - 垂直滚动（内容超出时）：`UIScrollView.panGestureRecognizer`；
 /// - 选中：自己加 `UIPanGestureRecognizer`，位移超过 6pt 才进入划选（点按 toggle）；
-/// - 划选：以按下词为 anchor，把「anchor 到当前词」的整段路径设为目标状态：
-///   路径内未选的加入选中，路径内原本已选的变成未选（取消）；指尖缩回/往回划时路径变短，
-///   之前扩进去的词自动恢复 baseline（回划取消）。连续划过去添加长串、再划回去取消；
+/// - 划选：按下时先看**起手词**是否已选中，决定本次手势的模式：
+///   - 起手未选 → 添加模式：路径内全部设为选中；与已选词重合时保持选中（不翻转）；
+///   - 起手已选 → 取消模式：路径内全部设为未选中；未选中的词保持未选。
+///   指尖缩回/往回划时路径变短，扩进去的词按同一模式恢复 baseline（回划可取消）。
+///   即「不是互斥翻转，而是看最开始点的那一个是选中还是未选中」。
 /// - `gestureRecognizerShouldBegin` 按位移方向分工：横向划 = 选词，纵向划 = 滚动。
 ///   划选开始后冻结 `scrollView.isScrollEnabled = false`，结束后恢复，避免边选边滚。
 /// - 注：用户要求「划动取消选中、点按取消选中」为 v3.1 build 14 新增，代码已按新语义重写。
@@ -500,6 +502,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private var anchorID: Int?
     /// 划选开始前（按下时）的选中集合，作为本次手势的 baseline，回划可恢复。
     private var pickedBeforeDrag: Set<Int>?
+    /// 本次划选是否为「取消模式」：由起手词按下时是否已选中决定（已选 → 取消，未选 → 添加）。
+    private var dragRemoving = false
     /// 当前划选手势已套用的路径集合（只在路径变化时回写，避免来回拖反复闪）。
     private var appliedRange: Set<Int> = []
     private weak var selectGesture: UIPanGestureRecognizer?
@@ -517,9 +521,10 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     private static let chipFont = UIFont.systemFont(ofSize: 15)
     private static let horizontalPadding: CGFloat = 22
-    private static let spacing: CGFloat = 6
-    private static let lineSpacing: CGFloat = 7
-    private static let chipMinHeight: CGFloat = 44
+    private static let spacing: CGFloat = 5
+    private static let lineSpacing: CGFloat = 5
+    /// 词块高度：贴近字高（15pt 字 + 上下各约 7pt），单字词块约 29×30pt，接近窄正方形
+    private static let chipMinHeight: CGFloat = 30
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -615,7 +620,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             label.text = chip.text
             label.font = Self.chipFont
             label.textAlignment = .center
-            label.layer.cornerRadius = 9
+            label.layer.cornerRadius = 7
             label.layer.cornerCurve = .continuous
             label.clipsToBounds = true
             label.isUserInteractionEnabled = false
@@ -657,7 +662,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         for chip in chips {
             let label = chipViews[chip.id]
             let textWidth = (chip.text as NSString).size(withAttributes: [.font: Self.chipFont]).width
-            let horizontal: CGFloat = chip.isPunctuation ? 5 : 10
+            let horizontal: CGFloat = chip.isPunctuation ? 5 : 7
             let w = ceil(textWidth) + horizontal * 2
             let available = width - Self.horizontalPadding
 
@@ -719,6 +724,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             anchorID = chipID(at: point)
             pickedBeforeDrag = picked
             appliedRange = []
+            // 关键：看起手词是否已选中来决定整次手势的模式（而不是与已有选中互斥翻转）
+            dragRemoving = anchorID.map { picked.contains($0) } ?? false
             // 划选开始：冻结滚动，手指往任何方向拖都只扩选、不滚字
             scrollView.isScrollEnabled = false
 
@@ -729,19 +736,21 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
                   let end = chipID(at: point),
                   let endIndex = chips.firstIndex(where: { $0.id == end }),
                   let baseline = pickedBeforeDrag else { return }
-            // 路径 = anchor..当前词；只在路径变化时回写：
-            // - 路径上原本未选的词：选中（往下滑添加选中）
-            // - 路径上原本已选的词：取消（往回滑经过已选词时取消）
-            // 每次都从 baseline 重算，指尖缩回（路径变短）时之前扩进去的词自动恢复基线。
+            // 路径 = anchor..当前词；只在路径变化时回写，每次都从 baseline 重算：
+            // - 起点未选（添加模式）：baseline ∪ 路径（已选的重合部分保持选中，不翻转）
+            // - 起点已选（取消模式）：baseline \ 路径（未选中的词保持未选）
+            // 指尖缩回（路径变短）时，之前扩进去的词自然按同一模式恢复基线。
             let lower = min(anchorIndex, endIndex)
             let upper = max(anchorIndex, endIndex)
             let path = Set((lower...upper).map { chips[$0].id })
             guard path != appliedRange else { return }
             appliedRange = path
             var target = baseline
-            // 与上次已经作用的路径做差对称翻转：保持「滑出去加的选中、滑回来取消」
-            // 同时不因同一路径重复回调闪 UI。
-            target.formSymmetricDifference(path)
+            if dragRemoving {
+                target.subtract(path)
+            } else {
+                target.formUnion(path)
+            }
             if target != picked {
                 // 先本地更新：SwiftUI 回灌前连续 .changed 也能拿到最新基线
                 picked = target
@@ -782,6 +791,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private func endSelection() {
         anchorID = nil
         pickedBeforeDrag = nil
+        dragRemoving = false
         appliedRange = []
         if !scrollView.isScrollEnabled {
             scrollView.isScrollEnabled = true

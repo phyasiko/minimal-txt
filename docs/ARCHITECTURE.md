@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 16）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 17）
 
-> 显示名「落纸」，版本 3.1（build 16）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 17）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -94,6 +94,9 @@ MinimalTXTApp
   - v3.1 build 15：删除键盘上方三胶囊工具栏（`KeyboardBar.swift`）、`FolderSaver.swift`、`fileExporter` / `ExportDocument` 整套保存文件导出功能；首页改为右下角圆形悬浮「大爆炸」按钮（`glassEffect(.regular.interactive(), in: .circle)`，iOS 26 以下用 `ultraThinMaterial` 圆底 + 细描边），用 `KeyboardInsetObserver` 监听 `keyboardWillChangeFrame` 计算「键盘插入高度 − 底部安全区」并随键盘上移/收起回位；`BigBangSheetController` 设 `isModalInPresentation = true` 禁止下滑关闭，`presentationControllerDidAttemptToDismiss` 里把档位复位；`ChipBoardView.scrollView.alwaysBounceVertical = true` 让滚到顶的下拉由滚动视图自己回弹；点按用独立 `UITapGestureRecognizer`（`scrollView` 上）按 `chipID(at:)` 命中后 toggle `picked` 并 `onSetPicked`；`handleSelect` 的 `.changed` 先本地写 `picked = target` 再回调，`.ended` 只收尾不 toggle。
 
   - v3.1 build 16：`BigBangSheetController` 在 `viewDidAppear` / `viewDidLayoutSubviews` 幂等挂 `ContentVerticalDragBlock`（挂在 `ChipBoardView` 上，即词块滚动视图所在视图）：一个只做手势仲裁、不做位移的 `UIPanGestureRecognizer`，`gestureRecognizerShouldBegin` 只在纵向为主时启动，`shouldRecognizeSimultaneouslyWith` 只放行词块自己的滚动 pan、横向划选 pan、点按 tap，`shouldBeRequiredToFailBy` 让非同视图的其它 pan（系统 sheet 拖动 pan）等它失败才启动 → 内容区下拉只滚词块/到顶回弹，面板不再被拖着上下滑。`RootView` 新增 `@State keyboardVisible`（由 `KeyboardInsetObserver` 的 `visible` 绑定驱动：`inset > 1` 即可见），右下角按钮在 `sparkles`（点开大爆炸）与 `keyboard.chevron.compact.down`（点收起键盘 `resignFirstResponder()`）之间交叉淡入缩放切换（0.22s，减弱动态 0.15s），`accessibilityLabel` 随态切换。
+
+  - v3.1 build 17：`RootView` 删掉手算的 `keyboardInset`，底部 overlay 只留 `.padding(.bottom, bangButtonMargin)`，按钮上移完全交给 SwiftUI 键盘安全区避让（修复 build 15/16 因「SwiftUI 避让 + 手算 inset」双重上移，导致键盘升起后按钮飞到屏幕上部的问题）；键盘观察器简化为 `KeyboardVisibilityObserver`（只维护 `visible` 布尔，`window.convert(frame, from: nil)` 算遮挡高度，驱动按钮双态图标）；词块改窄扁：`chipMinHeight 44→30`、左右 padding `10/5→7/5`、`spacing 6→5`、`lineSpacing 7→5`、`cornerRadius 9→7`（15pt 字下单字约 29×30pt 近窄正方形）；`ChipBoardView.handleSelect` 由「与基线 XOR 翻转」改为按起手词状态分模式：`.began` 记 `dragRemoving = picked.contains(anchorID)`，`.changed` 添加模式 `formUnion(path)`、取消模式 `subtract(path)`，与已选重合不再被取消。
+  - 注：v3.1 build 15 的 `KeyboardInsetObserver` 描述已被 build 17 取代（见上一条），历史记录保留。
 
 ## 8. 自检：容易出错的地方
 
