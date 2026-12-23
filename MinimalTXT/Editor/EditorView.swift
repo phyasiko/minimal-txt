@@ -35,10 +35,13 @@ struct TopBlurBar: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
+                // SwiftUI 没有 frame(maxWidth:height:) 重载，必须用 min/max 成对参数或单独 frame(height:)
                 StatusBarBlurView()
-                    .frame(maxWidth: .infinity, height: geo.safeAreaInsets.top)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .frame(height: geo.safeAreaInsets.top)
                 Color.primary.opacity(0.06)
-                    .frame(maxWidth: .infinity, height: 0.5)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 0.5)
             }
             .allowsHitTesting(false)
         }
