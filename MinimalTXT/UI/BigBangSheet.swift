@@ -67,12 +67,8 @@ struct BigBangSheetContent: View {
         ChipBoardViewRepresentable(
             chips: payload.chips,
             picked: picked,
-            onToggle: { id in
-                if picked.contains(id) {
-                    picked.remove(id)
-                } else {
-                    picked.insert(id)
-                }
+            onSetPicked: { updated in
+                picked = updated
             },
             onScroll: { offset, height in
                 handleBoardScroll(offset: offset, height: height)
@@ -133,20 +129,32 @@ struct BigBangSheetContent: View {
 // MARK: - 系统原生 sheet 承载
 
 /// 大爆炸弹窗：用系统 `UISheetPresentationController`（与「文件」App 同款原生 sheet）。
-/// - 默认半屏（`.medium`），可上拉到接近全屏（自定义 large，留出顶部安全区）；
+/// - 默认半屏（自定义 medium 0.52），可上拉到全屏（自定义 large = 系统最大高度，贴顶）；
 /// - 半屏时背景不变暗、可透出原文；到全屏才变暗；
-/// - 自带系统 grabber：点按 / 拖动跟手、惯性、吸附、橡胶带全部由系统实现；
-/// - 背景缩放变暗、圆角、底部安全区适配也都由系统处理。
+/// - 圆角、材质、安全区交系统；不自绘 grabber 横条；
+/// - 只有顶部标题栏（「大爆炸」/「复制」那一行）能拖动 sheet；其它区域拖动不会拽走面板；
+/// - 点击面板外部任意位置关闭；弹窗期间的键盘锁定由 RootView 通过 `onKeyboardLock` 接线。
 final class BigBangSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     /// 复制动作完成后关闭弹窗并交给外层（写剪贴板）。
     var onCopyDone: ((String) -> Void)?
     /// 弹窗关闭后通知外层清理状态
     var onDismissed: (() -> Void)?
+    /// 弹窗出现时 true / 消失时 false：让正文编辑器锁定，防止点击面板外正文时变成第一响应者呼出键盘。
+    var onKeyboardLock: ((Bool) -> Void)?
 
     private let hosting: UIHostingController<BigBangSheetContent>
 
     /// 半屏高度：略低于系统 `.medium` 的 50%，给顶部露出的原文多留一点。
     private static let mediumFraction: CGFloat = 0.52
+    /// 标题栏拖动区：顶部安全区下 56pt（header 的 22 上边距 + 标题行 + 10 下边距）。
+    private static let dragZoneHeight: CGFloat = 56
+
+    /// 透明弹层：盖在底层页面（root view）之上、presented sheet 之下，
+    /// 接住面板外正文区域的点击（关闭弹窗、不穿透到 UITextView 呼出键盘）。
+    private let shield = UIView()
+    private let shieldTap = UITapGestureRecognizer()
+    /// 顶部标题栏拖动的起点过滤（系统 sheet drag pan 的 delegate，weak，需强引用持有）
+    private var dragFilter: HeaderDragFilter?
 
     init(chips: [BangChip]) {
         hosting = UIHostingController(
@@ -180,17 +188,84 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         fatalError("init(coder:) has not been implemented")
     }
 
-    // MARK: - UIAdaptivePresentationControllerDelegate
+    // MARK: - 生命周期
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // 必须在 present 之后挂：init 时 presentationController 还是 nil
         presentationController?.delegate = self
+        onKeyboardLock?(true)
+        installWindowShieldIfNeeded()
+        configureSystemDragPanIfNeeded()
     }
 
-    /// 用户下滑手势把弹窗关掉时清理状态（复制按钮是主动 dismiss，不走这里）
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        onKeyboardLock?(false)
+        removeWindowShield()
+    }
+
+    /// 用户下滑 / 背景点击关闭（主动 dismiss 不走这里）：清理状态
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        onKeyboardLock?(false)
+        removeWindowShield()
         onDismissed?()
+    }
+
+    // MARK: - 背景点击关闭 + 正文屏蔽层
+
+    private func installWindowShieldIfNeeded() {
+        guard shield.superview == nil,
+              let host = presentationController?.presentingViewController?.view
+                ?? view.window?.rootViewController?.view
+        else { return }
+        shield.backgroundColor = .clear
+        shield.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(shield)
+        NSLayoutConstraint.activate([
+            shield.topAnchor.constraint(equalTo: host.topAnchor),
+            shield.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            shield.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            shield.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        ])
+        shield.accessibilityIdentifier = "bigbang.shield"
+
+        shieldTap.addTarget(self, action: #selector(handleShieldTap(_:)))
+        shieldTap.cancelsTouchesInView = true
+        shield.addGestureRecognizer(shieldTap)
+    }
+
+    private func removeWindowShield() {
+        shieldTap.removeTarget(self, action: #selector(handleShieldTap(_:)))
+        shield.removeGestureRecognizer(shieldTap)
+        shield.removeFromSuperview()
+    }
+
+    @objc private func handleShieldTap(_ gesture: UITapGestureRecognizer) {
+        dismiss(animated: true) { [weak self] in
+            self?.onDismissed?()
+        }
+    }
+
+    // MARK: - 仅顶部标题栏可拖动 sheet
+
+    /// 系统 sheet 的拖动 pan 挂在 `presentationController.presentedView` 自身的 `gestureRecognizers` 上。
+    /// 只给这些 pan 换 `delegate` 为只读的「起点必须在标题栏带内」判定（不改系统 pan 的
+    /// target/action、不建 failure requirement、不碰 `scrollView.panGestureRecognizer.delegate`——
+    /// v2.8 的闪退来自改 scrollView 的 pan delegate + failure requirement，不是这个）。
+    /// 方向、跟手、惯性、吸附全保留系统行为。
+    private func configureSystemDragPanIfNeeded() {
+        guard let presented = presentationController?.presentedView else { return }
+        let topInset = max(presented.safeAreaInsets.top, view.safeAreaInsets.top)
+        let filter = HeaderDragFilter(zoneMaxY: topInset + Self.dragZoneHeight)
+        var matched = false
+        for case let pan as UIPanGestureRecognizer in presented.gestureRecognizers ?? [] {
+            pan.delegate = filter
+            matched = true
+        }
+        if matched {
+            dragFilter = filter
+        }
     }
 
     private func configureSheet() {
@@ -216,7 +291,7 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         sheet.selectedDetentIdentifier = medium.identifier
         // 半屏不变暗，原文仍可见；拉到全屏才变暗
         sheet.largestUndimmedDetentIdentifier = medium.identifier
-        // 外观按参考的系统弹窗：默认不显示 grabber 横条（拖动、点按档位、
+        // 外观按参考的系统弹窗：默认不显示 grabber 横条（点按档位、
         // 惯性吸附仍由系统 sheet 自己处理），圆角/材质也不覆写，全部系统默认
         sheet.prefersGrabberVisible = false
         // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
@@ -224,14 +299,34 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     }
 }
 
+/// 只允许「起点在顶部标题栏带内」的 pan 生效。
+final class HeaderDragFilter: NSObject, UIGestureRecognizerDelegate {
+    let zoneMaxY: CGFloat
+
+    init(zoneMaxY: CGFloat) {
+        self.zoneMaxY = zoneMaxY
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let view = pan.view else { return true }
+        // 起始落点 = 当前位置 - 累计位移；起点在标题栏带内（顶部安全区下 56pt）才允许拖动 sheet。
+        let originY = pan.location(in: view).y - pan.translation(in: view).y
+        return originY >= 0 && originY <= zoneMaxY
+    }
+}
+
 // MARK: - 词区块（UIScrollView 承载，点按/划动逐词选中）
 
 /// 词块的「大爆炸」区域：
 /// - 垂直滚动（内容超出时）：`UIScrollView.panGestureRecognizer`；
-/// - 选中：自己加一个 `UIPanGestureRecognizer`（`minimumNumberOfTouches = maximumNumberOfTouches = 1`），
-///   位移取「起点 + translation」，水平位移超过 6pt 才进入划选，按下点直接命中词、划到哪选到哪；
-/// - 两个手势并发、互不抢：由 `gestureRecognizerShouldBegin` 按位移方向分工——横向划 = 选词，纵向划 = 滚动。
-/// - 纵向拖「内容区」时，列表滚到底后由系统 sheet 接管（面板跟手收缩），和原生弹窗一致。
+/// - 选中：自己加 `UIPanGestureRecognizer`，位移超过 6pt 才进入划选（点按 toggle）；
+/// - 划选：以按下词为 anchor，把「anchor 到当前词」的整段路径设为目标状态：
+///   路径内未选的加入选中，路径内原本已选的变成未选（取消）；指尖缩回/往回划时路径变短，
+///   之前扩进去的词自动恢复 baseline（回划取消）。连续划过去添加长串、再划回去取消；
+/// - `gestureRecognizerShouldBegin` 按位移方向分工：横向划 = 选词，纵向划 = 滚动。
+///   划选开始后冻结 `scrollView.isScrollEnabled = false`，结束后恢复，避免边选边滚。
+/// - 注：用户要求「划动取消选中、点按取消选中」为 v3.1 build 14 新增，代码已按新语义重写。
 final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -248,11 +343,13 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private var lastLayoutBottomInset: CGFloat = -1
 
     private var anchorID: Int?
-    /// 是否已经进入「划选」态（一旦进入就不再当点按处理）
-    private var didToggleAnchor = false
+    /// 划选开始前（按下时）的选中集合，作为本次手势的 baseline，回划可恢复。
+    private var pickedBeforeDrag: Set<Int>?
+    /// 当前划选手势已套用的路径集合（只在路径变化时回写，避免来回拖反复闪）。
+    private var appliedRange: Set<Int> = []
     private weak var selectGesture: UIPanGestureRecognizer?
 
-    var onToggle: ((Int) -> Void)?
+    var onSetPicked: ((Set<Int>) -> Void)?
     var onScroll: ((CGFloat, CGFloat) -> Void)?
 
     private static let chipFont = UIFont.systemFont(ofSize: 15)
@@ -295,8 +392,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         scrollView.delegate = self
         addSubview(scrollView)
 
-        contentView.backgroundColor = .clear
-        contentView.translatesAutoresizingMaskIntoConstraints = true
         scrollView.addSubview(contentView)
 
         // 只约束滚动容器自身；内容用 frame + contentSize 手动布局。
@@ -310,14 +405,13 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        // 选中：按下就定位到词，划动距离超过阈值后扩选
+        // 选中：按下定位词，横向位移超过阈值后划选，纵向交给滚动
         let select = UIPanGestureRecognizer(target: self, action: #selector(handleSelect(_:)))
         select.minimumNumberOfTouches = 1
         select.maximumNumberOfTouches = 1
         select.delegate = self
         scrollView.addGestureRecognizer(select)
         selectGesture = select
-
     }
 
     // MARK: - 数据
@@ -439,43 +533,57 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         CATransaction.commit()
     }
 
-    // MARK: - 手势（已固化：点按 / 滑动选词与冻结滚动逻辑已跑通，不要改动）
+    // MARK: - 手势（v3.1 build 14：可回划取消 / 点按 toggle）
 
     @objc private func handleSelect(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
-        let horizontal = abs(translation.x)
-        let vertical = abs(translation.y)
         let point = gesture.location(in: contentView)
 
         switch gesture.state {
         case .began:
-            // 先记下「按到了哪个词」，此时还不选：可能只是纵向滚动的手指，等方向确定再说
+            // 先记 anchor：可能只是纵向滚动的手指（方向由 gestureRecognizerShouldBegin 把关），
+            // 位移没到 6pt 前不写 picked，避免误选/误取消。
             anchorID = chipID(at: point)
-            didToggleAnchor = false
+            pickedBeforeDrag = picked
+            appliedRange = []
             // 划选开始：冻结滚动，手指往任何方向拖都只扩选、不滚字
             scrollView.isScrollEnabled = false
 
         case .changed:
-            let moved = max(horizontal, vertical)
-            guard moved >= 6, let anchor = anchorID else { return }
-            guard let anchorIndex = chips.firstIndex(where: { $0.id == anchor }),
+            let moved = max(abs(translation.x), abs(translation.y))
+            guard moved >= 6, let anchor = anchorID,
+                  let anchorIndex = chips.firstIndex(where: { $0.id == anchor }),
                   let end = chipID(at: point),
-                  let endIndex = chips.firstIndex(where: { $0.id == end }) else { return }
-
-            // 从起点词到当前词，逐词加选（不取消已选中的）；纵向移动同样有效
+                  let endIndex = chips.firstIndex(where: { $0.id == end }),
+                  let baseline = pickedBeforeDrag else { return }
+            // 路径 = anchor..当前词；只在路径变化时回写：
+            // - 路径上原本未选的词：选中（往下滑添加选中）
+            // - 路径上原本已选的词：取消（往回滑经过已选词时取消）
+            // 每次都从 baseline 重算，指尖缩回（路径变短）时之前扩进去的词自动恢复基线。
             let lower = min(anchorIndex, endIndex)
             let upper = max(anchorIndex, endIndex)
-            for index in lower...upper {
-                let id = chips[index].id
-                if !picked.contains(id) { onToggle?(id) }
+            let path = Set((lower...upper).map { chips[$0].id })
+            guard path != appliedRange else { return }
+            appliedRange = path
+            var target = baseline
+            // 与上次已经作用的路径做差对称翻转：保持「滑出去加的选中、滑回来取消」
+            // 同时不因同一路径重复回调闪 UI。
+            target.formSymmetricDifference(path)
+            if target != picked {
+                onSetPicked?(target)
             }
-            didToggleAnchor = true
 
         case .ended:
-            // 只有「几乎没移动」才当成点按：toggle 这个词；拖动过就不动已选中的词
-            let moved = max(horizontal, vertical)
-            if !didToggleAnchor, moved < 6, let anchor = anchorID {
-                onToggle?(anchor)
+            let moved = max(abs(translation.x), abs(translation.y))
+            if moved < 6, let anchor = anchorID {
+                // 未进入划选：视为点按，toggle 该词（未选→选中，已选→取消）
+                var target = picked
+                if target.contains(anchor) {
+                    target.remove(anchor)
+                } else {
+                    target.insert(anchor)
+                }
+                if target != picked { onSetPicked?(target) }
             }
             endSelection()
 
@@ -490,7 +598,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     /// 结束划选：清掉起点、恢复纵向滚动（已选中的词保持不变）
     private func endSelection() {
         anchorID = nil
-        didToggleAnchor = false
+        pickedBeforeDrag = nil
+        appliedRange = []
         if !scrollView.isScrollEnabled {
             scrollView.isScrollEnabled = true
         }
@@ -560,18 +669,18 @@ extension ChipBoardView: UIScrollViewDelegate {
 struct ChipBoardViewRepresentable: UIViewRepresentable {
     let chips: [BangChip]
     let picked: Set<Int>
-    let onToggle: (Int) -> Void
+    let onSetPicked: (Set<Int>) -> Void
     let onScroll: (CGFloat, CGFloat) -> Void
 
     func makeUIView(context: Context) -> ChipBoardView {
         let view = ChipBoardView()
-        view.onToggle = onToggle
+        view.onSetPicked = onSetPicked
         view.onScroll = onScroll
         return view
     }
 
     func updateUIView(_ view: ChipBoardView, context: Context) {
-        view.onToggle = onToggle
+        view.onSetPicked = onSetPicked
         view.onScroll = onScroll
         view.configure(chips: chips, picked: picked, bottomInset: 0)
     }

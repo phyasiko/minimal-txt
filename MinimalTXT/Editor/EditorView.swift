@@ -143,12 +143,14 @@ struct EditorView: UIViewRepresentable {
 
         store.textView = textView
         context.coordinator.sync(to: textView, force: true)
+        context.coordinator.applyKeyboardLock(to: textView, locked: store.isKeyboardLocked)
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.sync(to: textView, force: false)
+        context.coordinator.applyKeyboardLock(to: textView, locked: store.isKeyboardLocked)
 
         if context.coordinator.lastScrollTopToken != store.scrollTopToken {
             context.coordinator.lastScrollTopToken = store.scrollTopToken
@@ -167,6 +169,8 @@ struct EditorView: UIViewRepresentable {
         var lastScrollBottomToken = 0
         /// 上一次与 textView 对齐的文本；自己输入时不回灌，避免打断中文输入法组合态
         private var lastSyncedText: String = ""
+        /// 上一次应用的键盘锁状态：弹窗打开期间锁住正文（不可编辑/不可选），关闭后恢复
+        private var lastKeyboardLocked: Bool = false
 
         init(_ parent: EditorView) {
             self.parent = parent
@@ -192,6 +196,32 @@ struct EditorView: UIViewRepresentable {
             let current = textView.text ?? ""
             lastSyncedText = current
             parent.store.text = current
+        }
+
+        /// 防御：锁定期间即使系统尝试让正文进入编辑或改文本，也一律拒绝。
+        func textViewShouldBeginEditing(_ textView: UITextView) -> Bool {
+            !parent.store.isKeyboardLocked
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            !parent.store.isKeyboardLocked
+        }
+
+        /// 大爆炸弹窗期间：正文是非编辑、非可选状态且不担任第一响应者，点到也不会呼出键盘；
+        /// 弹窗关闭后恢复可编辑、可选字，并在用户重新点正文时正常输入。
+        func applyKeyboardLock(to textView: UITextView, locked: Bool) {
+            guard locked != lastKeyboardLocked else { return }
+            lastKeyboardLocked = locked
+            if locked {
+                if textView.isFirstResponder {
+                    textView.resignFirstResponder()
+                }
+                textView.isEditable = false
+                textView.isSelectable = false
+            } else {
+                textView.isEditable = true
+                textView.isSelectable = true
+            }
         }
 
         // MARK: - 键盘上方工具栏（三个胶囊，与系统键盘同款材质）

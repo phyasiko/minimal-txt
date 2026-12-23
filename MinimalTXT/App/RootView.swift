@@ -139,6 +139,9 @@ struct RootView: View {
         controller.onCopyDone = { value in
             store.copyToPasteboard(value)
         }
+        controller.onKeyboardLock = { locked in
+            store.isKeyboardLocked = locked
+        }
         controller.onDismissed = { [weak controller] in
             guard let controller else { return }
             if bangController === controller { bangController = nil }

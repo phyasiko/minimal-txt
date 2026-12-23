@@ -25,6 +25,9 @@ final class NoteStore: ObservableObject {
 
     weak var textView: UITextView?
 
+    /// 大爆炸弹窗展示期间锁住正文键盘：编辑器不可编辑、不可选字，点击正文也不会成为第一响应者。
+    @Published var isKeyboardLocked: Bool = false
+
     private let fileManager = FileManager.default
     private let docsDir: URL
     private let fileURL: URL

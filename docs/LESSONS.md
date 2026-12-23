@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 13)`，显示名 `落纸`。
+当前版本 `3.1 (build 14)`，显示名 `落纸`。
 
 ---
 
@@ -22,6 +22,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
+7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动，其它区域不能拖动、点外部关闭；词块支持点按 toggle、回划取消选中（路径 XOR baseline）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -406,6 +407,13 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
   - `ChipBoardView.updateEdgeFade()` 按 `contentOffset` 与 `maxOffset` 只保留「还有内容可滚」那一侧的渐隐（滚到顶/底或内容不足一屏就收掉），并在 `scrollViewDidScroll` 实时刷新（`CATransaction` 关隐式动画）。
 - 固化不变：`handleSelect` / `chipID(at:)` / 手势委托 / 冻结滚动一行未动。
 - 教训：系统弹窗的「官方感」来自默认材质、圆角与留白；参考截图先看它**没有**什么（无横条、无实色遮罩、无额外装饰），往往比继续加东西有效。
+
+### 48. v3.1 build 14：弹窗期间锁键盘 + 仅标题栏拖动 + 点外部关闭 + 划选可取消
+- 锁键盘：`NoteStore.isKeyboardLocked`（@Published）+ `BigBangSheetController.onKeyboardLock` 在 viewDidAppear/viewWillDisappear/presentationControllerDidDismiss 置值；`EditorView.Coordinator.applyKeyboardLock` 在弹窗期间 `resignFirstResponder` + `isEditable=false` + `isSelectable=false`，关闭恢复；`textViewShouldBeginEditing` 与 `shouldChangeTextIn` 也返回 `!isKeyboardLocked` 兜底。不加这条时点面板外正文会重新第一响应者呼出键盘。
+- 点外部关闭 + 不穿透：在 `presentingViewController.view`（root view）上加透明 `shield`（在 presented sheet 之下），tap 关闭弹窗；同时挡住正文触摸。`presentationControllerDidDismiss` 与 `viewWillDisappear` 都要 `removeWindowShield()`。
+- 仅标题栏拖动：`presentationController.presentedView.gestureRecognizers` 里的 pan（系统 sheet drag）的 `delegate` 设为 `HeaderDragFilter`；`gestureRecognizerShouldBegin` 用 `location.y - translation.y` 得起点，起点在顶部（safeArea.top + 56pt）外返回 false。**不要再覆盖 `UIScrollView.panGestureRecognizer.delegate` 或造 failure requirement（v2.8 闪退）**。
+- 划选取消：`ChipBoardView.handleSelect` 改回「按下记 anchor + pickedBeforeDrag 基线；`.changed` 用 anchor..当前词的路径集合与 baseline XOR；路径与上次相同（appliedRange）不回写；点按（位移 < 6）toggle 该词」。注意「回划取消」= 指尖缩回后路径变短，XOR 自动撤销之前扩进去的选中；如果手指划回经过已选中的词，则那条路径上的已选词会被取消。之前以为 `didToggleAnchor` 丢失是因为旧逻辑只 `if !picked.contains(id) { onToggle }`，永远不会取消。
+- 文档/版本：3.1 build 14（Debug/Release 两处 `CURRENT_PROJECT_VERSION=14`）。
 
 ## 六、新的提问给轮转后的自己
 

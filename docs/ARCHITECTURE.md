@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 14）
 
-> 显示名「落纸」，版本 3.1（build 13）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 14）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -93,6 +93,9 @@ MinimalTXTApp
   - 词块滚动区 `ChipBoardView` 用 `CAGradientLayer` 做顶部/底部边缘柔化，且只在还有内容可滚的一侧出现（滚到顶/底或内容不足一屏自动收掉，`scrollViewDidScroll` 实时刷新）；细滚动条仍在右侧；
   - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩；**划选代码（`handleSelect` / `chipID` / 手势委托 / 划选时 `isScrollEnabled = false` 冻结滚动）已固化，不要改**；
   - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`（delegate 在 `viewDidAppear` 挂载）。
+  - v3.1 build 14：弹窗展示期间 `onKeyboardLock(true)` → `NoteStore.isKeyboardLocked` → `EditorView` 令正文 `resignFirstResponder / isEditable=false / isSelectable=false`（并拦 `textViewShouldBeginEditing` / `shouldChangeTextIn`），关闭时恢复；`presentingViewController.view` 上加透明 shield 接住面板外点击（tap 关闭弹窗、不穿透正文）；去掉外层 `UIGestureRecognizerDelegate` 遗留；
+  - 仅标题栏拖动：`presentationController.presentedView` 的系统 drag pan 的 `delegate = HeaderDragFilter(zoneMaxY = topInset + 56)`，`gestureRecognizerShouldBegin` 用 `location.y - translation.y` 取起点、越界返回 false（不碰 `scrollView.panGestureRecognizer.delegate`、不建 failure requirement）；
+  - 画选取消：`.began` 记录 `pickedBeforeDrag`（基线）；`.changed` 路径 `anchor..当前词` 与 baseline 做 XOR（`appliedRange` 去重），指尖回缩/路径变短自动撤销；位移 < 6pt 视为点按：toggle 该词。
 
 ## 8. 自检：容易出错的地方
 
