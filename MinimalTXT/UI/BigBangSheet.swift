@@ -109,6 +109,7 @@ struct BigBangSheetContent: View {
                 .frame(width: 3, height: thumbHeight)
                 .offset(y: 4 + progress * travel)
                 .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .opacity(indicatorVisible ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: indicatorVisible)
                 .allowsHitTesting(false)
@@ -177,6 +178,12 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     }
 
     // MARK: - UIAdaptivePresentationControllerDelegate
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 必须在 present 之后挂：init 时 presentationController 还是 nil
+        presentationController?.delegate = self
+    }
 
     /// 用户下滑手势把弹窗关掉时清理状态（复制按钮是主动 dismiss，不走这里）
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

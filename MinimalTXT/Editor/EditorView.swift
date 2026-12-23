@@ -77,9 +77,9 @@ final class SoftEdgeTextView: UITextView {
         let old = contentInset
         let target = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom + extraBottomInset, right: 0)
         if abs(old.top - target.top) > 0.5 || abs(old.bottom - target.bottom) > 0.5 {
-            let wasAtTop = contentOffset.y <= -old.top + 1
+            // 只更新 inset；顶部安全区变化引起的位移补偿统一由 Coordinator.handleTextViewLayout 处理，
+            // 避免这里和它各补一次（会多偏 44pt）
             contentInset = target
-            if wasAtTop { contentOffset.y = -target.top }
         }
         super.layoutSubviews()
         updateFadeLayer()
@@ -271,55 +271,43 @@ struct EditorView: UIViewRepresentable {
             }
         }
 
-        /// 正文顶部对应的 contentOffset.y：历史块高度（含其末尾间距）
-        private func bodyTopOffset(in textView: UITextView) -> CGFloat {
-            let prefixLength = lastKnownPrefixLength
-            guard prefixLength > 0 else { return -textView.adjustedContentInset.top }
-            let range = NSRange(location: 0, length: min(prefixLength, textView.textStorage.length))
-            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let rect = textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer)
-            return rect.height + textView.textContainerInset.top - textView.adjustedContentInset.top
+        /// 前缀（留白 + 历史）在文本容器里的排版高度。
+        /// 用「行片段坐标」而不是 boundingRect：空行/换行 glyph 没有可视边界，
+        /// boundingRect 可能不算它的高度；lineFragmentRect 的 minY/maxY 精确对应行位置。
+        private func prefixLayoutHeight(in textView: UITextView) -> CGFloat {
+            let total = textView.textStorage.length
+            let length = min(lastKnownPrefixLength, total)
+            guard length > 0 else { return 0 }
+            let lm = textView.layoutManager
+            if length < total {
+                // 正文首字所在行的顶边 = 前缀全部排版高度
+                let glyph = lm.glyphIndexForCharacter(at: length)
+                return lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+            }
+            // 正文为空（极少见）：取前缀最后一行底边作为正文行起点
+            let glyph = lm.glyphIndexForCharacter(at: length - 1)
+            return lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).maxY
         }
 
-        /// 历史块上方的「虚空」留白高度（空行排版高度）
+        /// 正文顶部对应的 contentOffset.y（正文首行落在安全区 + textContainerInset.top 处）
+        private func bodyTopOffset(in textView: UITextView) -> CGFloat {
+            guard lastKnownPrefixLength > 0 else { return -textView.adjustedContentInset.top }
+            // 前缀首行本身位于 textContainerInset.top 处，偏移里不再重复加
+            return prefixLayoutHeight(in: textView) - textView.adjustedContentInset.top
+        }
+
+        /// 历史块上方的「虚空」留白高度（12 行空行）：取历史首字所在行的顶边
         private func spacerHeight(in textView: UITextView) -> CGFloat {
-            let count = min(EditorStyle.historySpacerLines, textView.textStorage.length)
-            guard count > 0 else { return 0 }
-            let range = NSRange(location: 0, length: count)
-            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            return textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer).height
+            let historyStart = EditorStyle.historySpacerLines
+            let total = textView.textStorage.length
+            guard lastKnownPrefixLength > historyStart, total > historyStart else { return 0 }
+            let glyph = textView.layoutManager.glyphIndexForCharacter(at: historyStart)
+            return textView.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
         }
 
         /// 历史块顶部（不含上方留白）对应的 contentOffset：停在这里 = 历史顶到屏幕最上面
         private func historyTopOffset(in textView: UITextView) -> CGFloat {
-            spacerHeight(in: textView) + textView.textContainerInset.top - textView.adjustedContentInset.top
-        }
-
-        /// 正文可见高度（扣掉安全区；不含为隐藏历史而补的底部余量）
-        private func visibleHeight(in textView: UITextView) -> CGFloat {
-            let extra = (textView as? SoftEdgeTextView)?.extraBottomInset ?? 0
-            let baseBottom = textView.adjustedContentInset.bottom - extra
-            return max(1, textView.bounds.height - textView.adjustedContentInset.top - baseBottom)
-        }
-
-        /// 正文（不含历史前缀）的高度（含底部文字内边距）
-        private func bodyHeight(in textView: UITextView) -> CGFloat {
-            let total = textView.textStorage.length
-            let loc = min(lastKnownPrefixLength, total)
-            let length = total - loc
-            guard length > 0 else { return 0 }
-            let range = NSRange(location: loc, length: length)
-            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let rect = textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer)
-            return rect.height + textView.textContainerInset.bottom
-        }
-
-        /// 阅读区允许滚到的最大坐标（正文底对齐屏幕底；再往下是底部留白）
-        private func maxReadingOffset(in textView: UITextView) -> CGFloat {
-            let top = bodyTopOffset(in: textView)
-            let visible = visibleHeight(in: textView)
-            let body = bodyHeight(in: textView)
-            return top + max(0, body - visible)
+            spacerHeight(in: textView) - textView.adjustedContentInset.top
         }
 
         /// 短文本时补一段底部滚动余量，让「正文满屏、历史完全藏在上方」成立
@@ -342,23 +330,51 @@ struct EditorView: UIViewRepresentable {
             }
         }
 
+        /// 上次布局时的顶部安全区高度（状态栏/窗口变化时用来保持正文位置不跳）
+        private var lastAdjustedTop: CGFloat = 0
+
         /// 布局（尺寸/安全区/键盘）变化后：重算底部余量，并在应该停在正文顶部时重新对齐
         func handleTextViewLayout(_ textView: UITextView) {
+            let adjustedTop = textView.adjustedContentInset.top
+            let topDelta = adjustedTop - lastAdjustedTop
+            lastAdjustedTop = adjustedTop
+
             updateHistoryBottomInset(for: textView)
-            if pendingRestAtBodyTop {
+
+            if pendingRestAtBodyTop, textView.bounds.height > 1 {
+                // 首次拿到真实尺寸：补完余量后把正文对齐到顶部
                 restAtBodyTop(textView, animated: false)
+                return
+            }
+            guard abs(topDelta) > 0.5,
+                  !textView.isDragging, !textView.isTracking, !textView.isDecelerating else { return }
+
+            // 顶部安全区变化（状态栏高度/横竖屏）：原来停在正文顶部就重新对齐，
+            // 否则按差值平移，正文保持原位不跳；系统已夹到正确位置时不重复补偿
+            let newBodyTop = bodyTopOffset(in: textView)
+            let oldBodyTop = newBodyTop + topDelta
+            let y = textView.contentOffset.y
+            if abs(y - oldBodyTop) < 2 {
+                restAtBodyTop(textView, animated: false)
+            } else if abs(y - newBodyTop) < 2 {
+                // 已经对齐，不动
+            } else {
+                textView.setContentOffset(CGPoint(x: 0, y: y - topDelta), animated: false)
             }
         }
 
-        /// 记住「下次布局要回到正文顶部」（短文本首次布局前 bounds 为 0，余量算不准）
+        /// 仅在「首次布局前 bounds 为 0」时保持 pending，等拿到真实高度后再对齐一次
         private var pendingRestAtBodyTop = false
 
         /// 回到「正文满屏、历史藏在上面」的位置
         func restAtBodyTop(_ textView: UITextView, animated: Bool) {
-            pendingRestAtBodyTop = true
+            pendingHistoryTarget = nil
+            didArmHistoryFeedback = false
             updateHistoryBottomInset(for: textView)
             let y = bodyTopOffset(in: textView)
             textView.setContentOffset(CGPoint(x: 0, y: max(y, -textView.adjustedContentInset.top)), animated: animated)
+            lastAdjustedTop = textView.adjustedContentInset.top
+            pendingRestAtBodyTop = textView.bounds.height <= 1
         }
 
         // MARK: - 输入（历史块只读）
@@ -395,96 +411,135 @@ struct EditorView: UIViewRepresentable {
             generator.impactOccurred()
         }
 
-        private var dragStartedAtBodyTop = true
+        /// scrollViewWillEndDragging 算出的吸附目标；没有惯性时由 didEndDragging 直接收过去
+        private var pendingHistoryTarget: CGFloat?
+        /// 本次拖拽是否从「正文顶部」起手：只有从收起态往下拉才触发「露出历史」的轻震
+        private var dragStartedAtBodyTop = false
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             didArmHistoryFeedback = false
+            pendingHistoryTarget = nil
             rigidFeedback.prepare()
             pendingRestAtBodyTop = false
             guard let textView = scrollView as? UITextView else { return }
             updateHistoryBottomInset(for: textView)
-            // 只有在正文顶部附近起手，才允许「下拉出历史」
             dragStartedAtBodyTop = abs(scrollView.contentOffset.y - bodyTopOffset(in: textView)) < 4
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard !parent.store.history.isEmpty, dragStartedAtBodyTop else { return }
+            // 只在手指从正文顶部往下拖时给轻震；减速/吸附动画经过时不重复震
+            guard scrollView.isDragging, dragStartedAtBodyTop, !parent.store.history.isEmpty else { return }
             let shown = revealedHistory(in: scrollView)
-            // 拉过一小段给一次轻震（提示「可以松手了」）
             if !didArmHistoryFeedback, shown >= 60 {
                 didArmHistoryFeedback = true
                 haptic(.light)
             }
         }
 
+        /// 松手时决定吸附目标：交给 UIScrollView 自己减速到 targetContentOffset，
+        /// 不再用 UIView 动画改 offset（避免与系统惯性/减速互相打架）。
+        /// 规则：
+        /// - 从正文顶部往下拉（下拉出历史的主动作）：过阈值 → 停在历史顶部，否则弹回正文顶部；
+        /// - 已经拉到历史区/正文区：作为一篇长文档自由滑动；只把「历史顶部上方的空白」兜回历史顶部，
+        ///   以及不让正文区的惯性滑进历史区（历史只能靠下拉出现）。
+        func scrollViewWillEndDragging(_ scrollView: UIScrollView,
+                                       withVelocity velocity: CGPoint,
+                                       targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+            guard let textView = scrollView as? UITextView,
+                  !parent.store.history.isEmpty else { return }
+            let top = bodyTopOffset(in: textView)
+            let historyTop = historyTopOffset(in: textView)
+            let y = scrollView.contentOffset.y
+
+            if y < historyTop - 0.5 {
+                // 拉进历史块上方的空白：兜回历史顶部（历史顶到屏幕最上面）
+                pendingHistoryTarget = historyTop
+                targetContentOffset.pointee = CGPoint(x: targetContentOffset.pointee.x, y: historyTop)
+                if dragStartedAtBodyTop {
+                    haptic(.rigid)
+                }
+                didArmHistoryFeedback = false
+                return
+            }
+
+            if y < top - 0.5 {
+                if dragStartedAtBodyTop {
+                    // 主动下拉：按已露出的历史判断吸附
+                    let historyHeight = max(1, top - historyTop)
+                    // 阈值最高 200pt：历史很长时也能靠一次短拉展开，展开后可继续自由阅读
+                    let threshold = min(historyHeight * 0.45, 200)
+                    let shown = revealedHistory(in: scrollView)
+                    let expanded = shown >= threshold
+                    let target = expanded ? historyTop : top
+                    pendingHistoryTarget = target
+                    targetContentOffset.pointee = CGPoint(x: targetContentOffset.pointee.x, y: target)
+                    if expanded {
+                        haptic(.rigid)
+                    }
+                } else if targetContentOffset.pointee.y < historyTop {
+                    // 普通滑动：惯性不冲进空白区
+                    targetContentOffset.pointee.y = historyTop
+                }
+                didArmHistoryFeedback = false
+                return
+            }
+
+            // 正文区：惯性若会滑进历史区，就把落点收在正文顶部（历史保持隐藏）
+            if targetContentOffset.pointee.y < top {
+                targetContentOffset.pointee.y = top
+            }
+            didArmHistoryFeedback = false
+        }
+
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             guard let textView = scrollView as? UITextView else { return }
             didArmHistoryFeedback = false
-            if !parent.store.history.isEmpty, dragStartedAtBodyTop {
-                let shown = revealedHistory(in: scrollView)
-                let historyHeight = max(1, bodyTopOffset(in: textView) - historyTopOffset(in: textView))
-                let expanded = shown >= historyHeight * 0.45
-                if expanded {
-                    haptic(.rigid)
-                }
-                // 松手吸附：拉过 ~45% → 停在历史顶部（历史顶到屏幕最上面）；否则弹回正文顶部
-                let target = expanded ? historyTopOffset(in: textView) : bodyTopOffset(in: textView)
-                springScroll(textView, to: target)
+            if decelerate {
+                // 惯性会落到 willEndDragging 的目标；保留 pending 供 didEndDecelerating 兜底校验
                 return
             }
-            clampScrollToReadingRange(textView)
+            if let target = pendingHistoryTarget {
+                pendingHistoryTarget = nil
+                animateOffset(textView, to: target, spring: true)
+            } else {
+                clampScrollToReadingRange(textView)
+            }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             guard let textView = scrollView as? UITextView else { return }
-            clampScrollToReadingRange(textView)
-        }
-
-        /// 松手后的吸附/回弹：用 UIKit 弹簧动画（与系统下拉手感一致），并尊重「减弱动态效果」
-        private func springScroll(_ textView: UITextView, to y: CGFloat) {
-            let target = CGPoint(x: 0, y: y)
-            if UIAccessibility.isReduceMotionEnabled {
-                UIView.animate(withDuration: 0.20, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                    textView.setContentOffset(target, animated: false)
+            if let target = pendingHistoryTarget {
+                pendingHistoryTarget = nil
+                if abs(textView.contentOffset.y - target) > 0.5 {
+                    animateOffset(textView, to: target)
                 }
             } else {
-                UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.74,
-                               initialSpringVelocity: 0.3,
-                               options: [.allowUserInteraction, .beginFromCurrentState]) {
-                    textView.setContentOffset(target, animated: false)
-                }
+                clampScrollToReadingRange(textView)
             }
         }
 
-        /// 把滚动位置收回阅读范围：
-        /// - 超过正文底部（底部留白）→ 弹回正文底部；
-        /// - 历史区域里：已拉过历史顶部 → 收在历史顶部（展开态）；只拉出一小段 → 弹回正文顶部。
+        /// 兜底：只处理「历史顶部上方的空白」——不允许停在那里，收回到历史顶部。
+        /// 历史区内部作为长文档允许自由停留；正文底部的回弹交给 UIScrollView。
         private func clampScrollToReadingRange(_ textView: UITextView) {
-            let top = bodyTopOffset(in: textView)
-            let maxY = max(top, maxReadingOffset(in: textView))
-            let y = textView.contentOffset.y
-
-            if y > maxY + 0.5 {
-                animateOffset(textView, to: maxY)
-                return
+            guard !parent.store.history.isEmpty else { return }
+            let historyTop = historyTopOffset(in: textView)
+            if textView.contentOffset.y < historyTop - 0.5 {
+                animateOffset(textView, to: historyTop)
             }
-            guard y < top - 0.5 else { return }
-
-            if !parent.store.history.isEmpty {
-                let historyTop = historyTopOffset(in: textView)
-                if y <= historyTop + 0.5 {
-                    if abs(y - historyTop) > 0.5 {
-                        animateOffset(textView, to: historyTop)
-                    }
-                    return
-                }
-            }
-            animateOffset(textView, to: top)
         }
 
-        private func animateOffset(_ textView: UITextView, to y: CGFloat) {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                textView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        private func animateOffset(_ textView: UITextView, to y: CGFloat, spring: Bool = false) {
+            let target = CGPoint(x: 0, y: y)
+            let apply = { textView.setContentOffset(target, animated: false) }
+            if UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+            } else if spring {
+                UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.82,
+                               initialSpringVelocity: 0.15,
+                               options: [.allowUserInteraction, .beginFromCurrentState],
+                               animations: apply, completion: nil)
+            } else {
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
             }
         }
 

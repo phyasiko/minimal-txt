@@ -55,10 +55,11 @@ MinimalTXTApp
 > 像一份很长的文档把上一段藏在首页上方：初始停在「正文顶部」，往下拉就把历史顶出来。
 
 - 结构：`textView.text = String(repeating: "\n", count: 12) + history.map { $0 + "\n\n" }.joined() + text`（开头 12 行空行是「虚空」留白，历史完全拉出后继续下拉才露出）；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），淡一档颜色（`EditorStyle.historyColor`），正文用默认色；
-- 初始位置：`bodyTopOffset` = 前缀排版高度 + `textContainerInset.top - adjustedContentInset.top`；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
-- 短文本也要能藏：`updateHistoryBottomInset` 在 `SoftEdgeTextView.extraBottomInset` 上补底部滚动余量，使 `bodyTopOffset` 一定可达（否则 UIScrollView 会把 offset 夹回内容顶部，历史就露在首页了）；向上拖出正文底部 / 未拉满就松手，由 `clampScrollToReadingRange` 弹回；
-- 下拉露历史：`scrollViewDidScroll` 里 `revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，过 60pt 给一次 `.light`；松手 `scrollViewDidEndDragging`：露出 ≥ 历史块高度 45% → 吸附到历史顶部（`historyTopOffset` = 留白高度 + inset.top − adjustedTop）+ `.rigid`；否则弹回正文顶部。吸附用 UIKit 弹簧 `UIView.animate(...usingSpringWithDamping: 0.74...)`（减弱动态效果时改 0.2s 淡动）；
-- 仅在「拖拽起手点在正文顶部 4pt 内」才判定为下拉出历史，长文正常滚动绝不误触；
+- 初始位置：`bodyTopOffset` = 前缀排版高度 − `adjustedContentInset.top`（前缀高度用 `NSLayoutManager.lineFragmentRect` 的行片段坐标算，不含 `textContainerInset.top`；这样正文/历史首行与无历史时一样落在安全区 + 14pt）；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
+- 短文本也要能藏：`updateHistoryBottomInset` 在 `SoftEdgeTextView.extraBottomInset` 上补底部滚动余量，使 `bodyTopOffset` 一定可达（否则 UIScrollView 会把 offset 夹回内容顶部，历史就露在首页了）；正文底部回弹交还 UIScrollView，不再自己 clamp；
+- 下拉露历史：`scrollViewDidScroll` 里 `revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，从正文顶部起手拖拽、露出过 60pt 给一次 `.light`；松手 `scrollViewWillEndDragging` 设置 `targetContentOffset`：露出 ≥ `min(历史块高度 45%, 200pt)` → 落在历史顶部（`historyTopOffset` = 留白高度 − adjustedTop）+ `.rigid`，否则弹回正文顶部；由 UIScrollView 自己减速到目标，无惯性时用 `UIView.animate` 弹簧收尾（减弱动态效果时改 0.18s 淡动）；
+- 仅在「拖拽起手点在正文顶部 4pt 内」才判定为主动下拉（轻震/rigid）；展开后历史区作为长文档可自由停留阅读；正文区惯性落点若会滑进历史区则收在正文顶部（历史只能靠主动下拉出现）；
+- 历史顶部上方的 12 行留白不允许停住：`clampScrollToReadingRange` 只负责把落在留白区的 offset 收回历史顶部；
 - 无历史时不下拉；新内容收录（`scrollTopToken`）回到正文顶部；
 - 写回：`textViewDidChange` 只取 `prefixLength` 之后的正文写回 `store.text`，不在输入中重套属性（避免打断中文输入法组合态）。
 

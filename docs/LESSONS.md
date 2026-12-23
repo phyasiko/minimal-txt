@@ -359,6 +359,21 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 历史块前加 12 行空行当「虚空」留白（`historySpacerLines`），`historyTopOffset` 要减去留白高度（停靠位），`historyHeight = bodyTopOffset - historyTopOffset`。
 - 吸附改用 UIKit 弹簧 `UIView.animate(...usingSpringWithDamping:)`（SwiftUI `withAnimation` 对 `setContentOffset(animated:)` 不起作用）。
 
+### 40. `presentationController` 在 present 之前是 nil：下滑关闭的回调根本没挂上
+- 现象：大爆炸弹窗用户下滑关掉后，再点大爆炸没反应（`guard bangController == nil` 永远不过）。
+- 根因：`RootView.presentBigBang` 里在 `host.present` 之前写 `controller.presentationController?.delegate = controller`，此时 `presentationController` 还是 nil，`presentationControllerDidDismiss` 永远不回调，`@State bangController` 没被清空。
+- 解法：在 `BigBangSheetController.viewDidAppear` 里再设 `presentationController?.delegate = self`（present 之后才存在）；复制按钮的主动 dismiss 在 completion 里调 `onDismissed`。教训：presentation 相关的 delegate/property 一律在 `viewDidAppear` 之后碰。
+
+### 41. 顶部安全区位移被补了两次（正文首行顶进状态栏渐隐区）
+- 现象：有历史时正文首行比无历史时高 14pt；状态栏安全区从 0 变成 44 时 offset 又偏 44pt。
+- 根因一：`bodyTopOffset` 用 `boundingRect.height + textContainerInset.top`，但 `boundingRect` 已不含 inset、前缀首行本身就在 inset 处，重复加了 14pt。改用 `lineFragmentRect(forGlyphAt:)` 的行片段坐标：正文首字行的 `minY` 就是前缀总高；历史首字行的 `minY` 就是留白高度（空行/换行 glyph 没有可视 bounds，`boundingRect` 反而不可靠）。
+- 根因二：`SoftEdgeTextView.layoutSubviews` 里 `wasAtTop` 已经把 offset 改成 `-target.top`，`Coordinator.handleTextViewLayout` 又按 `topDelta` 平移一次。去掉 `layoutSubviews` 里的补偿，统一在 `handleTextViewLayout` 里做幂等处理：`y ≈ oldBodyTop` → 回 `restAtBodyTop`；`y ≈ newBodyTop` → 已对齐不动；否则平移 `-topDelta`。
+- 另外 `pendingRestAtBodyTop` 只能在 bounds 高度为 0（首次布局前）保持 true，拿到真实高度后立刻清掉，否则键盘弹出等任何 layout 都会把页面拽回正文顶部。
+
+### 42. 吸附不要和 UIScrollView 的惯性抢 `contentOffset`
+- 现象/风险：松手时用 `UIView.animate` 改 `contentOffset`，同时 scrollView 还在 decelerate，两者互相写 offset 会抖。
+- 解法：在 `scrollViewWillEndDragging(_:withVelocity:targetContentOffset:)` 里直接改 `targetContentOffset.pointee`，让 UIScrollView 自己减速到目标（系统原生手感）；只有 `willDecelerate == false` 时才用 `UIView.animate` 弹簧收尾；`didEndDecelerating` 再校验一次。长文里还要拦 `targetContentOffset`：正文区的惯性落点不得小于 `bodyTopOffset`（否则快速滑到顶会把历史带出来）；历史顶部上方的空白落点收回到 `historyTopOffset`。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

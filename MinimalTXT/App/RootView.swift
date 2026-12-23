@@ -143,7 +143,6 @@ struct RootView: View {
             guard let controller else { return }
             if bangController === controller { bangController = nil }
         }
-        controller.presentationController?.delegate = controller
         bangController = controller
         host.present(controller, animated: true)
     }

@@ -66,7 +66,7 @@ final class NoteStore: ObservableObject {
         // 旧版单条 history.txt 升级为多条历史（新格式存 "\u{1F}" 分隔的多条）
         let loadedHistory = Self.decodeHistoryFile(savedHistoryFile)
         if !loadedHistory.isEmpty {
-            history = loadedHistory
+            history = Array(loadedHistory.prefix(3))
         } else if !migrated.previous.isEmpty {
             history = [migrated.previous]
         }
