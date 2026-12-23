@@ -87,10 +87,10 @@ MinimalTXTApp
 - 线程：`prepare()` 在后台队列预热；`cut()` 走同一个串行队列 `sync`，一次只做一件事；
 - 上限：`openBigBang` 截断 1500 字，避免一次炸太长导致卡顿。
 - 弹窗：`BigBangSheetController`（`UIViewController`）承载 SwiftUI 内容 + `ChipBoardView`，由 `RootView` 通过 `present(controller, animated: true)` 弹出系统原生 `UISheetPresentationController`：
-  - `detents = [自定义 medium(0.52), 自定义 large(maximumDetentValue - 44)]`，默认半屏；
+  - `detents = [自定义 medium(0.52), 自定义 large(maximumDetentValue)]`，默认半屏；最大档位用系统最大高度贴顶（不再手动 -44），圆角与安全区交系统；
   - `largestUndimmedDetentIdentifier = medium`：半屏不变暗、透出原文，拉大到全屏才变暗；
-  - 顶部横条直接用系统官方 grabber（`prefersGrabberVisible = true`，不再自绘）；圆角不覆写、内容不铺不透明底色（露出系统 sheet 材质），`prefersScrollingExpandsWhenScrolledToEdge = false`；
-  - 词块滚动区 `ChipBoardView` 用 `CAGradientLayer` 做顶部/底部边缘柔化（和首页同款渐隐，不用实色遮罩）；细滚动条仍在右侧；
+  - 参考系统弹窗（「文件」/ TxtEdit 截图）：顶部不显示 grabber 横条（`prefersGrabberVisible = false`，拖动/吸附仍由系统 sheet 处理）；圆角不覆写、内容不铺不透明底色（露出系统 sheet 材质），`prefersScrollingExpandsWhenScrolledToEdge = false`；
+  - 词块滚动区 `ChipBoardView` 用 `CAGradientLayer` 做顶部/底部边缘柔化，且只在还有内容可滚的一侧出现（滚到顶/底或内容不足一屏自动收掉，`scrollViewDidScroll` 实时刷新）；细滚动条仍在右侧；
   - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩；**划选代码（`handleSelect` / `chipID` / 手势委托 / 划选时 `isScrollEnabled = false` 冻结滚动）已固化，不要改**；
   - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`（delegate 在 `viewDidAppear` 挂载）。
 

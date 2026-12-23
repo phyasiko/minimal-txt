@@ -14,7 +14,7 @@
 
 ## 状态
 
-v3.1（build 13）：取消首页历史前缀（去掉全部历史 UI 与手势，首页只剩正文），历史改为 App 文件夹里的 TXT 文件（`历史-YYYYMMDD-HHmmss.txt`），最多 10 条、超出自动删最旧；旧 `history.txt` 迁移为历史 TXT，移除旧 `Snapshots/` 快照机制；大爆炸改回系统官方 grabber 横条、不铺不透明底色盖住系统 sheet 材质、不覆写圆角；大爆炸词块滚动区加同款上下边缘柔化；大爆炸划选/冻结滚动逻辑固化，不再改动。
+v3.1（build 13）：取消首页历史前缀（去掉全部历史 UI 与手势，首页只剩正文），历史改为 App 文件夹里的 TXT 文件（`历史-YYYYMMDD-HHmmss.txt`），最多 10 条、超出自动删最旧；旧 `history.txt` 迁移为历史 TXT，移除旧 `Snapshots/` 快照机制；大爆炸参考系统原生弹窗：去掉 grabber 横条（`prefersGrabberVisible = false`）、不覆写圆角、不铺不透明底色盖住系统 sheet 材质、最大档位直接用系统 `maximumDetentValue` 贴顶；词块滚动区边缘柔化只在还有内容可滚的一侧出现（滚到顶/底自动收起）；大爆炸划选/冻结滚动逻辑固化，不再改动。
 v3.0（build 12）：历史默认完全隐藏（修复重新灌入文本时 contentOffset 被重置到顶部导致露出历史），下拉/上滑时按露出比例动态渐变历史颜色，历史按时间从旧到新排在正文上方；大爆炸顶部横条改为自绘官方尺寸胶囊（40×5），划选时冻结滚动、支持拖到任意方向连续扩选，抬手后恢复滚动且保留已选文字（小幅误触不再取消选中）。\nv2.9（build 11）：修复点击大爆炸闪退（不再覆盖 UIScrollView 的 pan 手势 delegate，也不再与系统 sheet 建立失败要求）；修复词块区上下滚动（contentView 去掉 contentLayoutGuide 约束，改手动 frame + contentSize）；历史平时完全藏在正文上方（短文本补底部滚动余量，不再被夹回顶部露出来），历史块上方加 12 行「虚空」留白，下拉先拉出历史、再拉出空白，松手用 UIScrollView 原生 `targetContentOffset` 吸附并 rigid 震动（展开后可自由滚动阅读历史，正文区惯性不会滑进历史）；修正历史/正文首行对齐与状态栏安全区位移的重复补偿；去掉编辑菜单「更多」分组，恢复系统默认菜单；修复大爆炸下滑关闭后无法再次打开（presentationController delegate 改到 viewDidAppear 再挂），细滚动条改回右侧。
 v2.8（build 10）：历史页取消——历史记录改为「正文上方的只读前缀」，最多 3 条，在首页往下拉就从顶部实时滑出（由浅变深、过 60pt 轻震、松手按露出比例吸附并 rigid 震动）；顶部/底部边缘渐隐柔化保持不变；大爆炸弹窗保持系统原生 sheet，修复词块区上下滑动被 sheet 拖动抢走的问题（scrollView pan 要求 sheet pan 先失败）。
 v2.7（build 9）：大爆炸弹窗改用系统原生 `UISheetPresentationController`（与「文件」App 同款原生 sheet）：半屏 / 全屏两档（自定义 0.52 与近全屏）、半屏不变暗、系统 grabber 跟手拖动与惯性吸附、圆角 34pt、背景缩放变暗；内容区仍支持点按 / 横向划动逐词选中，细滚动条保留。

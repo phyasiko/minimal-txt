@@ -36,7 +36,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | `MinimalTXT/Core/NoteStore.swift` | 当前页、剪贴板收录、落盘、历史 TXT（最多 10 条）、迁移 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
 | `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、键盘三胶囊工具栏 | 见第五节踩坑；**已无历史下拉、无自建遮罩** |
 | `MinimalTXT/App/RootView.swift` | 只有首页、大爆炸/文件导出入口、减弱动态效果 | 无历史页/转场 |
-| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（系统 grabber、边缘柔化、词块划选） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、动态边缘柔化、词块划选） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
 | `MinimalTXT/Core/FolderSaver.swift` | 文件夹授权 + bookmark | 失败要让用户重选，不静默丢数据 |
 | `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
 | `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
@@ -319,7 +319,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | C6 | 系统手势 vs 自定义手势：`gestureRecognizerShouldBegin` 按位移方向分工 |
 | C7 | 键盘/文件选择器/弹窗的 present 时机：先 `resignFirstResponder()`，等键盘收完再 present |
 | C8 | 大爆炸划选与冻结滚动逻辑已固化：除用户点名外不要改；改外观（grabber、圆角、背景、边缘柔化、滚动条）不碰手势代码 |
-| C9 | 弹窗内容不要铺不透明 `systemBackground` 盖住系统 sheet 材质；grabber 用系统官方 `prefersGrabberVisible = true`，不自绘 |
+| C9 | 弹窗内容不要铺不透明 `systemBackground` 盖住系统 sheet 材质；不显示 grabber 横条（`prefersGrabberVisible = false`，参考图里的系统 sheet 顶部是干净的），也不自绘 |
 
 ### D. 推完之后
 
@@ -396,6 +396,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 内容视图不要 `.background(Color(.systemBackground))`：那会把系统 sheet 自己的材质（iOS 26 半透明/玻璃）盖成一块死白，看起来就不像官方弹窗。保持背景透明，露出 sheet 材质。
 - 边缘柔化：在 `ChipBoardView.layer` 上加 `CAGradientLayer` mask（clear → black → black → clear，顶部约 14pt、底部约 22pt），与首页 `SoftEdgeTextView` 同一套做法，不用实色遮罩。
 - **固化**：大爆炸划选逻辑（`ChipBoardView.handleSelect`、`chipID(at:)`、`gestureRecognizerShouldBegin` / `shouldRecognizeSimultaneouslyWith`、划选开始 `scrollView.isScrollEnabled = false` 冻结滚动、结束恢复）是已跑通的关键代码，**未经用户点名不要再改**；只允许改外观/布局/滚动条/边缘柔化。
+
+### 47. 参考 TxtEdit 系统弹窗截图 → 去掉横条、全屏贴顶、边缘柔化随滚动边界收起
+- 截图观察（iOS 26 原生 sheet）：顶部没有 grabber 横条；大圆角、系统材质；半屏时背后内容仍可见、上拉可到顶部全屏；弹窗内的边缘过渡只在内容还能滚的一侧出现，不是固定糊边。
+- 做法：
+  - `sheet.prefersGrabberVisible = false`，不再显示灰横条（拖动、点按档位、惯性吸附仍由系统 sheet 处理，不丢功能）；
+  - `large` 档位直接返回 `context.maximumDetentValue`（不再 `- 44`），全屏时像官方 sheet 一样贴顶、保留系统圆角与安全区；
+  - header 顶部留白 18 → 22，匹配无横条时的大圆角呼吸感；
+  - `ChipBoardView.updateEdgeFade()` 按 `contentOffset` 与 `maxOffset` 只保留「还有内容可滚」那一侧的渐隐（滚到顶/底或内容不足一屏就收掉），并在 `scrollViewDidScroll` 实时刷新（`CATransaction` 关隐式动画）。
+- 固化不变：`handleSelect` / `chipID(at:)` / 手势委托 / 冻结滚动一行未动。
+- 教训：系统弹窗的「官方感」来自默认材质、圆角与留白；参考截图先看它**没有**什么（无横条、无实色遮罩、无额外装饰），往往比继续加东西有效。
 
 ## 六、新的提问给轮转后的自己
 

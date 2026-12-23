@@ -56,8 +56,9 @@ struct BigBangSheetContent: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
-        // 顶部留给系统官方 grabber（横条），标题落在其下方
-        .padding(.top, 18)
+        // 参考系统弹窗（「文件」/ TxtEdit 同款）：顶部不画横条、不摆 grabber，
+        // 留出与系统大圆角匹配的呼吸空间，拖动/吸附仍由系统 sheet 手势负责
+        .padding(.top, 22)
         .padding(.bottom, 10)
     }
 
@@ -203,19 +204,21 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         ) { context -> CGFloat? in
             (context.maximumDetentValue * Self.mediumFraction).rounded()
         }
+        // 最大档位直接用系统最大高度：和官方全屏 sheet 一样贴到顶部、
+        // 保留系统圆角与安全区，不再手动减 44 露出底层
         let large = UISheetPresentationController.Detent.custom(
             identifier: .init("bigbang.large")
         ) { context -> CGFloat? in
-            (context.maximumDetentValue - 44).rounded()
+            context.maximumDetentValue
         }
 
         sheet.detents = [medium, large]
         sheet.selectedDetentIdentifier = medium.identifier
         // 半屏不变暗，原文仍可见；拉到全屏才变暗
         sheet.largestUndimmedDetentIdentifier = medium.identifier
-        // 顶部横条直接用系统官方 grabber（点按切换档位、拖动跟手），不再自绘；
-        // 圆角等外观也不覆写，全部按系统官方 sheet 默认值
-        sheet.prefersGrabberVisible = true
+        // 外观按参考的系统弹窗：默认不显示 grabber 横条（拖动、点按档位、
+        // 惯性吸附仍由系统 sheet 自己处理），圆角/材质也不覆写，全部系统默认
+        sheet.prefersGrabberVisible = false
         // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
         sheet.prefersScrollingExpandsWhenScrolledToEdge = false
     }
@@ -415,17 +418,24 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         updateEdgeFade()
     }
 
-    /// 词块区上下边缘的渐隐范围：顶部贴近标题、底部贴近面板底边。
+    /// 词块区上下边缘的渐隐：只在「还有内容可滚」的一侧出现（iOS 26 系统滚边效果的做法）；
+    /// 滚到顶/底或内容不足一屏时自动收掉，避免首行/末行被白白淡掉。
     private func updateEdgeFade() {
         let size = bounds.size
         guard size.height > 1 else { return }
+        let offset = max(scrollView.contentOffset.y, 0)
+        let maxOffset = max(scrollView.contentSize.height - size.height, 0)
+        let scrollable = maxOffset > 0.5
+        let topFade: CGFloat = scrollable ? min(14, offset) : 0
+        let bottomFade: CGFloat = scrollable ? min(22, max(maxOffset - offset, 0)) : 0
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edgeFadeLayer.frame = bounds
         let height = size.height
-        let topEnd = min(14 / height, 0.45)
-        let bottomStart = max(1 - 22 / height, topEnd + 0.05)
-        edgeFadeLayer.locations = [0, NSNumber(value: topEnd), NSNumber(value: bottomStart), 1]
+        let topStop = topFade <= 0 ? 0 : min(topFade / height, 0.45)
+        let bottomStop = bottomFade <= 0 ? 1 : max(1 - bottomFade / height, topStop)
+        edgeFadeLayer.locations = [0, NSNumber(value: topStop), NSNumber(value: bottomStop), 1]
         CATransaction.commit()
     }
 
@@ -540,6 +550,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
 extension ChipBoardView: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateEdgeFade()
         onScroll?(scrollView.contentOffset.y, contentView.bounds.height)
     }
 }
