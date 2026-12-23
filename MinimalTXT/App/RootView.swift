@@ -24,19 +24,19 @@ struct RootView: View {
 
             if store.isShowingHistory {
                 HistoryPageView(text: store.previousText) {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                     withAnimation(EditorStyle.pageAnimation(reduceMotion: reduceMotion)) {
                         store.isShowingHistory = false
                     }
                 }
-                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top))
+                .transition(EditorStyle.pageTransition(reduceMotion: reduceMotion))
             } else {
                 EditorView(
                     store: store,
                     onBigBang: { selection in openBigBang(selection) },
                     onSaveToFolder: { saveToFolder() }
                 )
-                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom))
+                .transition(EditorStyle.pageTransition(reduceMotion: reduceMotion))
 
                 if store.text.isEmpty {
                     Text("粘贴进来，或者直接开始写")
@@ -47,12 +47,20 @@ struct RootView: View {
                         .allowsHitTesting(false)
                 }
             }
+
+            // 状态栏模糊层：滚动文字从毛玻璃下滑过，不与时间重叠、不被硬切。
+            TopBlurBar()
         }
+        .animation(EditorStyle.pageAnimation(reduceMotion: reduceMotion), value: store.isShowingHistory)
         .overlay(alignment: .bottom) {
             if let toast = store.toast {
                 ToastView(message: toast.message)
                     .padding(.bottom, 20)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? AnyTransition.opacity
+                            : AnyTransition.move(edge: .bottom).combined(with: .opacity)
+                    )
             }
         }
         .sheet(item: $bangPayload) { payload in
@@ -129,30 +137,61 @@ struct RootView: View {
     }
 }
 
-/// 历史页：只读、仅一条历史内容；上滑返回当前页。
+private struct HistoryTopKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// 历史页：只读、仅一条历史内容；仅在「已滚到顶后继续下拉」时返回当前页，
+/// 长文上下滚动阅读不会误触返回。
 private struct HistoryPageView: View {
     let text: String
     let onDismiss: () -> Void
 
+    @State private var baseTop: CGFloat?
+    @State private var isAtTop = true
+
     var body: some View {
         ScrollView {
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(
+                        key: HistoryTopKey.self,
+                        value: proxy.frame(in: .named("HistoryScroll")).minY
+                    )
+            }
+            .frame(height: 0)
+
             Text(text)
                 .font(.system(size: EditorStyle.fontSize))
                 .foregroundStyle(Color(.label))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, EditorStyle.insetLeft)
                 .padding(.trailing, EditorStyle.insetRight)
-                .padding(.top, EditorStyle.insetTop + 54)
+                // 只留正文内边距；安全区由 ScrollView 自身提供，不再重复加 54pt
+                .padding(.top, EditorStyle.insetTop)
                 .padding(.bottom, EditorStyle.insetBottom)
                 .textSelection(.disabled)
         }
+        .coordinateSpace(name: "HistoryScroll")
+        .scrollIndicators(.hidden)
         .background(Color(.systemBackground))
+        .onPreferenceChange(HistoryTopKey.self) { y in
+            if baseTop == nil {
+                baseTop = y
+            } else {
+                let atTop = y >= (baseTop ?? y) - 4
+                if atTop != isAtTop { isAtTop = atTop }
+            }
+        }
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onEnded { value in
-                    if value.translation.height < -50 {
-                        onDismiss()
-                    }
+                    // 手指向下拉且已到顶才返回；向上滚动阅读时 translation.height < 0，绝不误触
+                    guard isAtTop, value.translation.height > 60 else { return }
+                    onDismiss()
                 }
         )
     }

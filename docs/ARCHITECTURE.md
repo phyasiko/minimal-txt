@@ -1,6 +1,6 @@
-# 架构与自检（M0 · 整页替换版）
+# 架构与自检（M0 · Apple 规范校准版）
 
-> 显示名「落纸」，版本 2.0（build 2）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.1（build 3）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -8,9 +8,11 @@
 MinimalTXTApp
  ├─ AppDelegate ── ImportInbox ─────┐（文件 App / 分享 → URL）
  └─ RootView ───────────────────────┤
+     ├─ TopBlurBar（UIVisualEffectView，状态栏滚动边缘模糊）
      ├─ 当前页 EditorView (UIViewRepresentable)
-     │    └─ Coordinator : UITextViewDelegate（含顶部下拉 → 历史页；菜单白名单）
-     ├─ 历史页 HistoryPageView（只读，仅一条；上滑返回）
+     │    └─ Coordinator : UITextViewDelegate / UIGestureRecognizerDelegate /
+     │       UIEditMenuInteractionDelegate（顶部下拉 → 历史页；任意位置长按 → 二级菜单）
+     ├─ 历史页 HistoryPageView（只读，仅一条；到顶下拉返回）
      ├─ BigBangSheet ── FlowLayout / BigBang / JiebaTokenizer
      ├─ ToastView
      └─ NoteStore（@Published text / previousText / isShowingHistory / toast / scrollTopToken / scrollBottomToken）
@@ -50,18 +52,21 @@ MinimalTXTApp
 
 ## 4. 历史页手势（阻力 + Q 弹 + 触感）
 
-> 依据：Apple HIG《提供触感反馈》把 impact 定义为「视图卡入到位」的物理隐喻、强调按物体质量选 `.light`/`.medium` 且勿过度使用；SwiftUI 文档推荐手势收尾使用 `interactiveSpring`；`UIScrollView` 只开放 `bounces` 开关，橡皮筋阻力系数不可配置（系统按 `b = (1 - 1/(x·0.55/d + 1))·d` 压缩位移）。
+> 依据：Apple HIG《提供触感反馈》把 impact 定义为「视图卡入到位」的物理隐喻、按物体质量选样式且勿过度使用；`.rigid` 表示「刚性元素卡入、少量压缩或弹性」，比 `.medium` 更干脆但不过重；SwiftUI 文档推荐手势收尾使用 `interactiveSpring`；`UIScrollView` 只开放 `bounces` 开关，橡皮筋阻力系数不可配置（系统按 `b = (1 - 1/(x·0.55/d + 1))·d` 压缩位移）。
 
 - 当前页到顶后继续下拉：overscroll ≥ 45pt（约手指拉 1.3cm）给一次 `.light` 触感，形成「有阻力、再使劲一点」的临界提示；
-- overscroll ≥ 90pt（约手指拉 2.9cm）松手才触发 `isShowingHistory = true`，同时给 `.medium` 触感，并以 `Animation.interactiveSpring(response: 0.32, dampingFraction: 0.72, blendDuration: 0.20)` 拉出历史页（约 3.8% 轻过冲，Q 弹但不晃）；
-- `scrollViewWillBeginDragging` 预热 `.medium` 生成器，降低首次触感延迟；半程触感每次拖拽只触发一次（`didArmHistoryFeedback`），未达阈值松手即复位；
-- 历史页为只读单页，只显示 `previousText`，上滑 > 50pt 伴 `.light` 触感，用同一弹簧动画返回；
+- overscroll ≥ 90pt（约手指拉 2.9cm）松手才触发 `isShowingHistory = true`，同时给 `.rigid` 干脆触感，并以 `Animation.interactiveSpring(response: 0.32, dampingFraction: 0.72, blendDuration: 0.20)` 从下方顶入历史页（约 3.8% 轻过冲，Q 弹但不晃）；
+- `scrollViewWillBeginDragging` 预热 `.rigid` 生成器，降低首次触感延迟；半程触感每次拖拽只触发一次（`didArmHistoryFeedback`），未达阈值松手即复位；
+- 历史页只显示 `previousText`，顶部内边距与首页首行齐平（ScrollView 安全区 + 14pt，不再重复加 54pt），隐藏滚动指示器；
+- 返回手势仅在「已滚到顶（`HistoryTopKey` 偏好值 ≥ 初始基准）且手指向下拉超过 60pt」时触发，伴 `.rigid` 触感与同一弹簧动画；长文上下滚动阅读绝不会误触返回；
 - 无历史时不下拉；新内容收录时自动回到当前页并滚回顶部；
 - **无障碍**：系统开启「减弱动态效果」时，转场从滑动弹簧改为 0.15s 淡入淡出（`AnyTransition.opacity` + `.easeInOut`），符合 Apple 以 dissolve 替代 slide 的准则；触感保留。
 
-## 5. 编辑菜单（自建极简）
+## 5. 编辑菜单（任意位置长按 + 层级菜单）
 
-`editMenuForTextIn` 有意忽略 `suggestedActions`，自建 6 项菜单：基础编辑「拷贝 / 剪切 / 粘贴 / 全选」通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`），加 App 自有的「大爆炸」「存到文件夹」。由此彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。「拷贝 / 剪切」执行后调用 `syncPasteboardChangeCount()`，避免下次进前台误收录。
+- 有两套官方入口，共用 `buildMenu(selected:)`：系统原生长按走 `UITextViewDelegate.editMenuForTextIn`（保留选字与拖拽手柄），空白区域长按由 `UILongPressGestureRecognizer` 补位、`UIEditMenuInteraction.presentEditMenu(with:)` 唤出同一菜单。
+- 菜单层级遵循 Apple `UITextInput.editMenu(for:suggestedActions:)` / `UIEditMenuInteractionDelegate` 的嵌套子菜单规范：一级紧凑条为基础编辑「拷贝 / 剪切 / 粘贴 / 全选」，展开的子菜单里**只有**「大爆炸」「存到文件夹」，不重复基础项。
+- 基础编辑通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）；有意忽略 `suggestedActions`，彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。「拷贝 / 剪切」执行后调用 `syncPasteboardChangeCount()`，避免下次进前台误收录。
 
 > 不用 `UIAction.Identifier.copy` 等常量：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，直接引用会在编译期报错。
 
@@ -100,7 +105,30 @@ MinimalTXTApp
 | 大爆炸返回空 | `openBigBang` 判空，不弹空 sheet |
 | 首次粘贴弹窗 | iOS 16+ 系统强制，用户点一次「始终允许」后静默 |
 
-## 9. 已知未做（M1）
+## 9. Apple 官方设计规范对照
+
+| 触点 | 官方依据 | 本 App 处理 | 状态 |
+|---|---|---|---|
+| 状态栏可读性 | HIG《状态栏》：模糊状态栏底下的内容，优先使用滚动边缘效果 | `TopBlurBar`（`UIVisualEffectView` + `.systemUltraThinMaterial` 常驻、不设 alpha < 1） | 已修（v2.1） |
+| 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑，二级仅大爆炸与存到文件夹 | 已修（v2.1） |
+| 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | `UILongPressGestureRecognizer` 补位空白区域，有字处交给系统保留选字 | 已修（v2.1） |
+| 标准编辑动作 | `UIResponderStandardEditActions` | `sendAction` 派发 `copy:` / `cut:` / `paste:` / `selectAll:` | 合格 |
+| 触感反馈 | HIG《提供触感反馈》：impact 对应「卡入到位」，按质量选样式 | 半程 `.light`，拉出/返回 `.rigid`（刚性干脆、不过重），复用实例并 `prepare()` | 已修（v2.1） |
+| 交互手势收尾 | SwiftUI `Animation.interactiveSpring` | `response 0.32 / dampingFraction 0.72 / blendDuration 0.20` | 合格 |
+| 转场方向 | HIG Motion：转场应与手势方向一致 | `.asymmetric`：从下方顶入、向顶部移出，配轻微透明度 | 已修（v2.1） |
+| 减弱动态效果 | Apple Reduce Motion：以 dissolve 替代 slide/zoom | 页面转场、Toast、BigBang 按钮统一走 opacity / nil；触感保留 | 已补齐（v2.1） |
+| 触控目标 | HIG：可点区域不小于 44×44pt | 大爆炸词块 `.frame(minHeight: 44)` | 已修（v2.1） |
+| VoiceOver | HIG 无障碍标签与特征 | 词块加 `.accessibilityElement/AddTraits(.isButton)/Label/Value` | 已补（v2.1） |
+| 文本输入 | HIG 文本输入、不擅自改写用户输入 | 关闭 smart quotes/dashes/insert-delete、自动更正、拼写与自动大写 | 合格 |
+| 深色模式与材质 | HIG Color / Materials | 语义色 `.label` / `.systemBackground` / `.secondarySystemFill`、`.ultraThinMaterial`，明暗两套图标 | 合格 |
+| 启动画面 | HIG Launch Screen | `UILaunchScreen` + `LaunchPaper` 颜色 | 合格 |
+| 模态呈现 | HIG Sheets | `.presentationDetents([.medium, .large])`、拖拽指示、材质背景 | 合格 |
+| 文件与沙盒授权 | security-scoped bookmark | `fileImporter(.folder)` + `.minimalBookmark` + start/stopAccessing | 合格 |
+| 隐私与剪贴板 | iOS 16+ 粘贴权限、最小必要读取 | 仅 `.active` / `onAppear` 读 `UIPasteboard.general`，同步 `changeCount` 防自收 | 合格 |
+| 后台生命周期 | App Lifecycle | `.inactive` 提交输入法组合态，`.background` 立即原子写 + 文件夹镜像 | 合格 |
+| 动态类型 Dynamic Type | HIG Typography | 正文固定 17pt，属产品有意取舍：保持原文排版一致、代码不因字号变化折行失控；辅助文案同样固定字号 | 已知取舍 |
+
+## 10. 已知未做（M1）
 
 - Share Extension（从微信等 App 直接分享文本，不开主 App）
 - 个性化词频 / 自动新词发现

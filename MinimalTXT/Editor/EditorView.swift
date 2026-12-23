@@ -18,6 +18,43 @@ enum EditorStyle {
     static func pageAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.15) : pageSpring
     }
+
+    /// 下拉拉出历史页的转场：从下方顶入，与手势方向一致；减弱动态效果时淡入淡出
+    static func pageTransition(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity),
+            removal: .move(edge: .top).combined(with: .opacity)
+        )
+    }
+}
+
+/// Apple HIG《状态栏》：模糊状态栏底下的内容，保证时间与信号可读，
+/// 让滚动的文字从毛玻璃下朦胧滑过，而不是被硬切或与状态栏重叠。
+/// UIVisualEffectView 的 alpha 不能小于 1，故常驻、不调透明度。
+struct TopBlurBar: View {
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                StatusBarBlurView()
+                    .frame(maxWidth: .infinity, height: geo.safeAreaInsets.top)
+                Color.primary.opacity(0.06)
+                    .frame(maxWidth: .infinity, height: 0.5)
+            }
+            .allowsHitTesting(false)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct StatusBarBlurView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {}
 }
 
 struct EditorView: UIViewRepresentable {
@@ -44,8 +81,8 @@ struct EditorView: UIViewRepresentable {
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        // 顶部：让 UIKit 自动把安全区计入内容内边距，正文会停在状态栏下方，
-        // 滚动时从系统自带的模糊边缘滑过——我们不额外画遮罩。
+        // 顶部：UIKit 自动把安全区计入内容内边距，正文停在状态栏下方；
+        // 滚动穿过顶部时由 RootView 的 TopBlurBar 提供模糊过渡。
         textView.contentInsetAdjustmentBehavior = .always
 
         // 代码友好：关掉系统会“改掉你写的字”的那些开关
@@ -60,6 +97,21 @@ struct EditorView: UIViewRepresentable {
         textView.textContainerInset = EditorStyle.textInsets
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true
+
+        // 任意位置长按：命中文字时交给系统原生长按（保留选字和拖拽手柄），
+        // 空白区域由本手势补位，用官方 UIEditMenuInteraction 唤出同一套菜单。
+        let longPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.40
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = context.coordinator
+        textView.addGestureRecognizer(longPress)
+
+        let menuInteraction = UIEditMenuInteraction(delegate: context.coordinator)
+        textView.addInteraction(menuInteraction)
+        context.coordinator.editMenuInteraction = menuInteraction
 
         store.textView = textView
         return textView
@@ -91,11 +143,15 @@ struct EditorView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject,
+                             UITextViewDelegate,
+                             UIGestureRecognizerDelegate,
+                             UIEditMenuInteractionDelegate {
         var parent: EditorView
         var lastScrollTopToken = 0
         var lastScrollBottomToken = 0
         var lastKnownText: String = ""
+        weak var editMenuInteraction: UIEditMenuInteraction?
 
         /// 拉出历史的阻力阈值与半程触感临界点
         // UIScrollView 橡皮筋会压缩位移，90/45pt contentOffset 约等于手指拉 2.9/1.3cm
@@ -103,7 +159,8 @@ struct EditorView: UIViewRepresentable {
         private let armThreshold: CGFloat = 45
         private var didArmHistoryFeedback = false
         private let lightFeedback = UIImpactFeedbackGenerator(style: .light)
-        private let mediumFeedback = UIImpactFeedbackGenerator(style: .medium)
+        /// HIG：rigid 是「刚性元素卡入位」的干脆碰撞，比 medium 更利落、又不过重
+        private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
 
         init(_ parent: EditorView) {
             self.parent = parent
@@ -119,17 +176,17 @@ struct EditorView: UIViewRepresentable {
         }
 
         private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
-            let generator = style == .light ? lightFeedback : mediumFeedback
+            let generator = style == .light ? lightFeedback : rigidFeedback
             generator.prepare()
             generator.impactOccurred()
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             didArmHistoryFeedback = false
-            mediumFeedback.prepare()
+            rigidFeedback.prepare()
         }
 
-        /// 拉过半程给一次轻震，形成「有阻力、再使劲一点」的触感提示。
+        /// 拉过半程给一次轻震，形成「有阻力、再使劲一点」的临界提示。
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             let store = parent.store
             guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
@@ -138,7 +195,7 @@ struct EditorView: UIViewRepresentable {
             haptic(.light)
         }
 
-        /// 到顶后继续使劲下拉，拉出唯一一条历史页；中震 + 弹簧回弹。
+        /// 到顶后继续使劲下拉，拉出唯一一条历史页；干脆的 rigid 触感 + 弹簧回弹。
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             let store = parent.store
             guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
@@ -147,10 +204,51 @@ struct EditorView: UIViewRepresentable {
                 return
             }
             didArmHistoryFeedback = false
-            haptic(.medium)
+            haptic(.rigid)
             withAnimation(EditorStyle.pageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
                 store.isShowingHistory = true
             }
+        }
+
+        // MARK: - 任意位置长按
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let textView = gesture.view as? UITextView else { return }
+            let point = gesture.location(in: textView)
+            // 有字符可长按的区域交给系统原生处理，保留选字与拖拽手柄
+            if textView.characterRange(at: point) != nil { return }
+            // 空白区域：光标落到落点并唤出同一套自定义菜单
+            if let position = textView.closestPosition(to: point),
+               let range = textView.textRange(from: position, to: position) {
+                textView.selectedTextRange = range
+            }
+            textView.becomeFirstResponder()
+            let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
+            editMenuInteraction?.presentEditMenu(with: config)
+        }
+
+        func editMenuInteraction(
+            _ interaction: UIEditMenuInteraction,
+            menuFor configuration: UIEditMenuConfiguration,
+            suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            _ = suggestedActions
+            let selected = selectedText(in: interaction.view as? UITextView)
+            return buildMenu(selected: selected)
+        }
+
+        func editMenuInteraction(
+            _ interaction: UIEditMenuInteraction,
+            targetRectFor configuration: UIEditMenuConfiguration
+        ) -> CGRect {
+            CGRect(origin: configuration.sourcePoint, size: CGSize(width: 1, height: 1))
         }
 
         func textView(
@@ -158,6 +256,7 @@ struct EditorView: UIViewRepresentable {
             editMenuForTextIn range: NSRange,
             suggestedActions: [UIMenuElement]
         ) -> UIMenu? {
+            _ = suggestedActions
             let string = textView.text as NSString
             var selected = ""
             if range.location != NSNotFound,
@@ -165,13 +264,24 @@ struct EditorView: UIViewRepresentable {
                range.location + range.length <= string.length {
                 selected = string.substring(with: range)
             }
+            return buildMenu(selected: selected)
+        }
 
-            // 自建极简菜单：有意忽略 suggestedActions，彻底移除简⇄繁 / 自动填充 /
-            // 查询 / 翻译 / 搜索网页 / 学习 / 共享等系统智能项。
-            _ = suggestedActions
-            // 基础编辑走 UIResponderStandardEditActions 的标准选择器，由响应链派发。
+        private func selectedText(in textView: UITextView?) -> String {
+            guard let textView,
+                  let range = textView.selectedTextRange,
+                  !range.isEmpty else { return "" }
+            return textView.text(in: range) ?? ""
+        }
+
+        /// 一级菜单：拷贝 / 剪切 / 粘贴 / 全选 + 展开箭头；
+        /// 展开后仅有「大爆炸」「存到文件夹」，不重复基础编辑项。
+        /// 有意忽略 suggestedActions，移除简⇄繁 / 自动填充 / 查询 / 翻译 / 搜索网页 / 学习 / 共享。
+        private func buildMenu(selected: String) -> UIMenu {
+            // 基础编辑走 UIResponderStandardEditActions 标准选择器，由响应链派发。
             func standard(_ title: String, _ selector: String) -> UIAction {
                 UIAction(title: title) { [weak self] _ in
+                    guard let textView = self?.parent.store.textView else { return }
                     UIApplication.shared.sendAction(Selector(selector), to: nil, from: textView, for: nil)
                     if selector == "copy:" || selector == "cut:" {
                         self?.parent.store.syncPasteboardChangeCount()
@@ -190,8 +300,8 @@ struct EditorView: UIViewRepresentable {
             let folder = UIAction(title: "存到文件夹", image: UIImage(systemName: "folder")) { [weak self] _ in
                 self?.parent.onSaveToFolder()
             }
-            let extras: [UIMenuElement] = [bang, folder]
-            return UIMenu(children: basic + extras)
+            let extras = UIMenu(title: "", children: [bang, folder])
+            return UIMenu(children: basic + [extras])
         }
     }
 }

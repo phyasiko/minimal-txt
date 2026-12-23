@@ -6,6 +6,7 @@ struct BigBangSheet: View {
     let onAction: (BangAction) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picked: Set<Int> = []
 
     private var selectedText: String {
@@ -51,7 +52,7 @@ struct BigBangSheet: View {
                     .padding(.vertical, 4)
             }
             .disabled(picked.isEmpty)
-            .animation(.easeInOut(duration: 0.15), value: picked.count)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
         .padding(.top, 16)
@@ -68,7 +69,9 @@ struct BigBangSheet: View {
                 isPicked ? Color.white : (chip.isPunctuation ? Color.secondary : Color.primary)
             )
             .padding(.horizontal, horizontal)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
+            // Apple HIG：触控目标不小于 44×44pt
+            .frame(minHeight: 44)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(
@@ -85,5 +88,9 @@ struct BigBangSheet: View {
                     picked.insert(chip.id)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(chip.text)
+            .accessibilityValue(isPicked ? "已选中" : "未选中")
     }
 }
