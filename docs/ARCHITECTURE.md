@@ -1,6 +1,6 @@
 # 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.2（build 4）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.3（build 5）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -110,9 +110,9 @@ MinimalTXTApp
 
 | 触点 | 官方依据 | 本 App 处理 | 状态 |
 |---|---|---|---|
-| 状态栏可读性 | HIG《状态栏》 + iOS 26 `UIScrollEdgeEffect`（系统滚动边缘效果） | `textView.topEdgeEffect.style = .soft`，文字从状态栏下方柔和淡出；**不叠任何自建遮罩**（设备是 iOS 26，不为旧系统兜底） | 已修（v2.2） |
+| 状态栏/底部边缘 | HIG《状态栏》：滚动内容不能与系统区域硬撞 | iOS 26 `UIScrollEdgeEffect` 只对有固定栏的页面生效；改为正文铺满整屏 + `CAGradientLayer` 上下渐隐蒙版（`SoftEdgeTextView`），`contentInset` 手动按窗口安全区设置 | 已修（v2.3） |
 | 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑 + 「更多」（**带标题**才渲染出 › 箭头，空标题会变成空项）；二级仅大爆炸与存到文件夹 | 已修（v2.2） |
-| 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | `UILongPressGestureRecognizer`（0.35s）落光标后直接 `presentEditMenu`，**不要求先选中文字**；`shouldBeRequiredToFailBy` 返回 false 压过系统长按 | 已修（v2.2） |
+| 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | 长按即选中落点下的词并弹菜单；按住继续滑动按原生手感扩选文字；不要求先选字 | 已修（v2.3） |
 | 标准编辑动作 | `UIResponderStandardEditActions` | `sendAction` 派发 `copy:` / `cut:` / `paste:` / `selectAll:` | 合格 |
 | 触感反馈 | HIG《提供触感反馈》：impact 对应「卡入到位」，按质量选样式 | 半程 `.light`，拉出/返回 `.rigid`（刚性干脆、不过重），复用实例并 `prepare()` | 已修（v2.1） |
 | 交互手势收尾 | SwiftUI `Animation.interactiveSpring` | `response 0.32 / dampingFraction 0.72 / blendDuration 0.20` | 合格 |

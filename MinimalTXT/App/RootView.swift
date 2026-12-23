@@ -32,6 +32,8 @@ struct RootView: View {
                     HistoryPageView(text: store.previousText) {
                         store.isShowingHistory = false
                     }
+                    // 铺满整屏（状态栏/底部横条之下），靠渐隐蒙版柔和收边，不再被安全区硬切
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
                     // 从下方顶入（与「往下拉出历史」的手势方向一致，HIG Motion 要求转场方向匹配手势）
                     .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom))
                 } else {
@@ -40,8 +42,7 @@ struct RootView: View {
                         onBigBang: { selection in openBigBang(selection) },
                         onSaveToFolder: { beginExport() }
                     )
-                    // 状态栏边缘由 iOS 26 系统 UIScrollEdgeEffect（EditorView 里 textView.topEdgeEffect.style = .soft）负责，
-                    // 这里不再叠任何自建遮罩——上一版就是那层遮罩把正文盖掉了。
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
                     // 历史页顶入时，首页向上让位
                     .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top))
 
@@ -69,13 +70,18 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? Animation.easeInOut(duration: 0.20) : .easeOut(duration: 0.22), value: store.toast)
-        .sheet(item: $bangPayload) { payload in
-            BigBangSheet(payload: payload) { action in
-                handleBangAction(action)
+        // 大爆炸：自定义底部面板（不用系统 sheet）。
+        // 系统 sheet 在内容任意位置拖动都会触发升降/下滑，误触严重；
+        // 这里只让顶部横条响应拖动，内容区只负责滚动与点选词块。
+        .overlay {
+            if let payload = bangPayload {
+                BigBangOverlay(
+                    payload: payload,
+                    onAction: { action in handleBangAction(action) },
+                    onClose: { closeBigBang() }
+                )
+                .transition(.opacity)
             }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(.ultraThinMaterial)
         }
         .fileExporter(
             isPresented: $isExporting,
@@ -126,7 +132,15 @@ struct RootView: View {
         let clipped = String(source.prefix(1500))
         let chips = BigBang.explode(clipped)
         guard !chips.isEmpty else { return }
-        bangPayload = BangPayload(chips: chips)
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: 0.22)) {
+            bangPayload = BangPayload(chips: chips)
+        }
+    }
+
+    private func closeBigBang() {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .easeIn(duration: 0.18)) {
+            bangPayload = nil
+        }
     }
 
     private func handleBangAction(_ action: BangAction) {
@@ -197,7 +211,7 @@ private struct HistoryScrollView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView()
+        let textView = SoftEdgeTextView()
         textView.isEditable = false
         textView.isSelectable = false
         textView.backgroundColor = .clear
@@ -207,7 +221,7 @@ private struct HistoryScrollView: UIViewRepresentable {
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        textView.contentInsetAdjustmentBehavior = .always
+        textView.contentInsetAdjustmentBehavior = .never
         textView.textContainerInset = EditorStyle.textInsets
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true

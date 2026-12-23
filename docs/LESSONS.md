@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、只留一条历史、无按钮无导航栏。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.2 (build 4)`，显示名 `落纸`。
+当前版本 `2.3 (build 5)`，显示名 `落纸`。
 
 ---
 
@@ -170,6 +170,26 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
   - 应用要能被文件 App 看到，得加 `UIFileSharingEnabled`（配合 `LSSupportsOpeningDocumentsInPlace`）；
   - 系统本地化的词（拷贝/剪切/粘贴/全选）不要用 `String(localized: "Copy")` 去查——没有 `Localizable.strings` 就查不到，会直接显示英文。
 - **用户设备是 iOS 26**：可以直接用 iOS 26 的 API，不要为「兼容 15~25」写降级分支。
+
+### 18. iOS 26 的 `UIScrollEdgeEffect` 没有栏就不渲染，会退化成硬切半行
+- **现象**：设了 `textView.topEdgeEffect.style = .soft`，真机仍看到文字在状态栏下被硬切半行。
+- **根因**：iOS 26 的滚动边缘效果是「固定控件/栏」与滚动内容之间的过渡（Apple 文档：between pinned controls and scrolling content）；无导航栏/Tab 栏的纯滚动页没有可依附的 bar，效果不生效。加上 SwiftUI 默认把 `UIViewRepresentable` 布在安全区内，文字只在安全区边界被硬裁。
+- **准则**：无栏页面不要指望 `topEdgeEffect`；做法是让 `UITextView` 铺满整屏（`.ignoresSafeArea(.container, edges: [.top, .bottom])`）、`contentInsetAdjustmentBehavior = .never` 手动按窗口安全区设 `contentInset`，再用 `CAGradientLayer` 做上下渐隐蒙版（`layer.mask`，frame 用 `bounds` 抵消滚动位移）。
+- **坑**：手动改 `contentInset` 不会自动挪 `contentOffset`，停在顶部时要同步 `contentOffset.y = -contentInset.top`，否则首行顶进状态栏。
+
+### 19. 手动改 `contentInset` 后 contentOffset 不同步
+- 同上：`wasAtTop = contentOffset.y <= -old.top + 1` 判断后把新偏移对齐。回顶按钮的 `setContentOffset(.zero)` 也是错的，应是 `-adjustedContentInset.top`。
+
+### 20. 自定义长按吞掉系统手势 ⇒ 按住滑动选字失效
+- **现象**：长按能出菜单，但按住不放继续滑动无法选中后面/前面的文字。
+- **根因**：自定义 `UILongPressGestureRecognizer` 在 `.began` 只落光标并弹菜单，不处理 `.changed`，把系统自带的「长按 + 拖动选字」覆盖住了。
+- **准则**：`.began` 先选中落点下的词（`tokenizer.rangeEnclosingPosition(..., .word)`）并记锚点；`.changed` 位移超过 16pt 时 `dismissMenu()` 并用 `textRange(from:to:)` 扩选（注意按 `compare` 排先后）；`.ended` 若有选区再按选区位置 `presentEditMenu`。弹菜单延后 0.08s，若已进入拖选则不弹。
+
+### 21. 系统 `.sheet` 任意位置可拖动 ⇒ 误触；自绘面板只让顶条拖动
+- **现象**：大爆炸面板里点词/滑动时整块面板被拖走，误操作。
+- **根因**：SwiftUI `.sheet` 的 detent 拖动不接受「仅手柄」限制，内容区非滚动部分随便拖都会移动面板。
+- **准则**：需要严格限定拖动区域时，不用系统 sheet，自己写底部面板覆盖层：仅顶部 grabber 上加 `DragGesture`，内容区只负责滚动；`onClose` 只在拖过阈值时调用。
+- **滚动条**：系统滚动条粗细不可调，要细要自然就 `.scrollIndicators(.hidden)` 自绘 3pt Capsule，用 PreferenceKey 读 offset/contentHeight 算进度，静止 0.6s 后淡出。
 
 ## 六、新的提问给轮转后的自己
 

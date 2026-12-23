@@ -20,6 +20,96 @@ enum EditorStyle {
     }
 }
 
+/// 正文/历史页的文字视图：铺满整屏（含状态栏与底部横条区域），
+/// 用渐隐蒙版让文字在边缘「柔和淡出」，而不是被边界硬切成半行；
+/// 安全区改为手动计入 contentInset，保证首行仍在状态栏下方、末行在底部横条上方。
+///
+/// 为什么不用系统的 `UIScrollEdgeEffect`：iOS 26 的滚动边缘效果只在
+/// 「有固定栏（导航栏/Tab 栏）压住滚动内容」时才会渲染（Apple 文档描述为
+/// pinned controls 与滚动内容之间的过渡）。本 App 是无栏的纯文字页，
+/// 实测只会得到边界硬切，所以改用确定性更高的渐隐蒙版，观感对齐系统 soft 边缘。
+final class SoftEdgeTextView: UITextView {
+    private let fadeLayer = CAGradientLayer()
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        configureFadeLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureFadeLayer()
+    }
+
+    private func configureFadeLayer() {
+        fadeLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.clear.cgColor
+        ]
+        fadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        fadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.mask = fadeLayer
+    }
+
+    /// 设备安全区（窗口级），兼容 SwiftUI 托管视图里 safeAreaInsets 为 0 的情况
+    private var deviceInsets: UIEdgeInsets {
+        let windowTop = window?.safeAreaInsets.top ?? 0
+        let windowBottom = window?.safeAreaInsets.bottom ?? 0
+        return UIEdgeInsets(
+            top: max(windowTop, safeAreaInsets.top),
+            left: 0,
+            bottom: max(windowBottom, safeAreaInsets.bottom),
+            right: 0
+        )
+    }
+
+    override func layoutSubviews() {
+        let insets = deviceInsets
+        let old = contentInset
+        if abs(old.top - insets.top) > 0.5 || abs(old.bottom - insets.bottom) > 0.5 {
+            // 手动改 contentInset 不会自动挪 contentOffset：原本停在顶部就把偏移一起对齐，
+            // 否则首行会被顶进状态栏里（看起来像丢字）
+            let wasAtTop = contentOffset.y <= -old.top + 1
+            contentInset = insets
+            if wasAtTop { contentOffset.y = -insets.top }
+        }
+        super.layoutSubviews()
+        updateFadeLayer()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    /// 滚动会改 bounds.origin；用 bounds 当蒙版 frame 抵消位移，把渐隐区钉在可视边缘
+    override var contentOffset: CGPoint {
+        didSet {
+            if oldValue != contentOffset { updateFadeLayer() }
+        }
+    }
+
+    private func updateFadeLayer() {
+        let size = bounds.size
+        guard size.height > 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeLayer.frame = bounds
+        let insets = deviceInsets
+        let topFadeEnd = min((insets.top + 14) / size.height, 0.45)
+        let bottomFadeStart = max((size.height - insets.bottom - 16) / size.height, 0.55)
+        fadeLayer.locations = [0, NSNumber(value: topFadeEnd), NSNumber(value: bottomFadeStart), 1]
+        CATransaction.commit()
+    }
+}
+
 struct EditorView: UIViewRepresentable {
     @ObservedObject var store: NoteStore
     let onBigBang: (String) -> Void
@@ -30,7 +120,7 @@ struct EditorView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView()
+        let textView = SoftEdgeTextView()
         textView.delegate = context.coordinator
         textView.backgroundColor = .clear
         textView.textColor = .label
@@ -44,8 +134,9 @@ struct EditorView: UIViewRepresentable {
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        // 让 UIKit 把安全区计入内容内边距，正文首行落在状态栏下方
-        textView.contentInsetAdjustmentBehavior = .always
+        // 安全区由 SoftEdgeTextView 手动计入 contentInset（首行落在状态栏下方、末行在横条上方），
+        // 不再让 UIKit 自动调整，避免与铺满整屏的布局叠加出错
+        textView.contentInsetAdjustmentBehavior = .never
 
         // 代码友好：关掉系统会“改掉你写的字”的那些开关
         textView.smartQuotesType = .no
@@ -60,10 +151,11 @@ struct EditorView: UIViewRepresentable {
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true
 
-        // 状态栏边缘：用 iOS 26 的系统滚动边缘效果（soft = 文字从状态栏下方柔和淡出），
-        // 不再自建任何遮罩。用户设备是 iOS 26，不需要为旧系统兜底。
+        // 系统的滚动边缘效果要有固定栏（导航栏/Tab 栏）压住内容才会渲染，本页没有栏，
+        // 这里明确关掉它，改由 SoftEdgeTextView 的渐隐蒙版做上下边缘的柔和过渡。
         if #available(iOS 26.0, *) {
-            textView.topEdgeEffect.style = .soft
+            textView.topEdgeEffect.isHidden = true
+            textView.bottomEdgeEffect.isHidden = true
         }
 
         // 任意位置长按：用系统原生 UIEditMenuInteraction 唤出自定义菜单，
@@ -102,7 +194,9 @@ struct EditorView: UIViewRepresentable {
 
         if context.coordinator.lastScrollTopToken != store.scrollTopToken {
             context.coordinator.lastScrollTopToken = store.scrollTopToken
-            textView.setContentOffset(.zero, animated: false)
+            // 顶部停在 contentInset 之上，不是 0（0 会把首行顶进状态栏）
+            let topOffset = CGPoint(x: 0, y: -textView.adjustedContentInset.top)
+            textView.setContentOffset(topOffset, animated: false)
         }
         if context.coordinator.lastScrollBottomToken != store.scrollBottomToken {
             context.coordinator.lastScrollBottomToken = store.scrollBottomToken
@@ -195,19 +289,73 @@ struct EditorView: UIViewRepresentable {
             false
         }
 
+        /// 长按：按住即选中落点下的词并弹菜单；不松手继续滑动则按原生手感扩选文字。
+        /// 上一版长按后只落光标、不响应拖动，导致「按住 + 滑」完全选不了字。
+        private var dragAnchor: UITextPosition?
+        private var isDragSelecting = false
+
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard gesture.state == .began, let textView = gesture.view as? UITextView else { return }
+            guard let textView = gesture.view as? UITextView else { return }
             let point = gesture.location(in: textView)
 
-            // 光标落到落点（不选字也能定位），长按屏幕即可呼出菜单
-            if let position = textView.closestPosition(to: point),
-               let range = textView.textRange(from: position, to: position) {
-                textView.selectedTextRange = range
-            }
-            textView.becomeFirstResponder()
+            switch gesture.state {
+            case .began:
+                isDragSelecting = false
+                editMenuInteraction?.dismissMenu()
+                textView.becomeFirstResponder()
 
-            let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
-            editMenuInteraction?.presentEditMenu(with: config)
+                // 选中落点下的词（原生手感），记下拖动锚点
+                let position = textView.closestPosition(to: point) ?? textView.beginningOfDocument
+                var anchor = position
+                let word = textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .forward)
+                    ?? textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .backward)
+                if let word {
+                    textView.selectedTextRange = word
+                    anchor = word.start
+                } else if let caret = textView.textRange(from: position, to: position) {
+                    textView.selectedTextRange = caret
+                }
+                dragAnchor = anchor
+
+                // 稍等片刻再弹菜单：期间若手指开始滑动拖选，就不弹，避免打断选字
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak textView] in
+                    guard let self, let textView, !self.isDragSelecting else { return }
+                    let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
+                    self.editMenuInteraction?.presentEditMenu(with: config)
+                }
+
+            case .changed:
+                guard let anchor = dragAnchor else { return }
+                let moved = abs(gesture.translation(in: textView).x) + abs(gesture.translation(in: textView).y)
+                guard moved > 16 else { return }
+                if !isDragSelecting {
+                    isDragSelecting = true
+                    editMenuInteraction?.dismissMenu()
+                }
+                let current = textView.closestPosition(to: point) ?? anchor
+                let start = anchor.compare(current) == .orderedAscending ? anchor : current
+                let end = anchor.compare(current) == .orderedAscending ? current : anchor
+                if let range = textView.textRange(from: start, to: end) {
+                    textView.selectedTextRange = range
+                }
+
+            case .ended, .cancelled, .failed:
+                if gesture.state == .ended, isDragSelecting,
+                   let range = textView.selectedTextRange, !range.isEmpty {
+                    // 拖选松手后重新弹出菜单，锚在选区上方
+                    let rect = textView.firstRect(for: range)
+                    let config = UIEditMenuConfiguration(
+                        identifier: nil,
+                        sourcePoint: CGPoint(x: rect.midX, y: max(rect.minY, 0))
+                    )
+                    editMenuInteraction?.presentEditMenu(with: config)
+                }
+                isDragSelecting = false
+                dragAnchor = nil
+
+            default:
+                break
+            }
         }
 
         func editMenuInteraction(
