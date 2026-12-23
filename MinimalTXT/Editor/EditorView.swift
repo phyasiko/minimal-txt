@@ -105,7 +105,10 @@ struct EditorView: UIViewRepresentable {
                 self?.parent.onSaveToFolder()
             }
 
-            return UIMenu(children: suggestedActions + [bang, folder])
+            var actions: [UIMenuElement] = suggestedActions
+            actions.append(bang)
+            actions.append(folder)
+            return UIMenu(children: actions)
         }
     }
 }

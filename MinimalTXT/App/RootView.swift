@@ -8,7 +8,7 @@ struct RootView: View {
     @StateObject private var inbox = ImportInbox.shared
     @StateObject private var folderSaver = FolderSaver.shared
 
-    @State private var bangPayload: BangPayload?
+    @State private var bangPayload: BangPayload? = nil
     @State private var showFolderPicker = false
 
     var body: some View {

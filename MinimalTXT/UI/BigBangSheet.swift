@@ -50,11 +50,10 @@ struct BigBangSheet: View {
 
     private func chipView(_ chip: BangChip) -> some View {
         let isPicked = picked.contains(chip.id)
-        let fontSize: CGFloat = chip.isPunctuation ? 15 : 15
         let horizontal: CGFloat = chip.isPunctuation ? 5 : 10
 
         return Text(chip.text)
-            .font(.system(size: fontSize))
+            .font(.system(size: 15))
             .foregroundStyle(
                 isPicked ? Color.white : (chip.isPunctuation ? Color.secondary : Color.primary)
             )
