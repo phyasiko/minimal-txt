@@ -91,7 +91,6 @@ final class NoteStore: ObservableObject {
         pendingSave?.cancel()
         pendingSave = nil
         saveNow()
-        FolderSaver.shared.mirrorIfPossible(text)
     }
 
     func saveNow() {

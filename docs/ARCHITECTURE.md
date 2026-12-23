@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 14）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 15）
 
-> 显示名「落纸」，版本 3.1（build 14）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 15）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -10,14 +10,13 @@ MinimalTXTApp
  └─ RootView ───────────────────────┤
      ├─（无自建遮罩）状态栏边缘走系统 UIScrollEdgeEffect(.soft)
      ├─ 当前页 EditorView (UIViewRepresentable)
-     │    └─ Coordinator : UITextViewDelegate（正文同步 + 键盘三胶囊工具栏）
+     │    └─ Coordinator : UITextViewDelegate（正文同步 + 键盘锁）
      ├─ BigBangSheet ── FlowLayout / BigBang / JiebaTokenizer
      ├─ ToastView
      └─ NoteStore（@Published text / toast / scrollTopToken / scrollBottomToken）
           ├─ clipboard.txt（当前页）
           ├─ 历史-YYYYMMDD-HHmmss.txt（App 文件夹里的历史 TXT，最多 10 条）
           ├─ UserDefaults（lastChangeCount）
-          └─ FolderSaver（bookmark）
 ```
 
 单向依赖：`UI → Store → 存储`，分词器只被 BigBang 调用，不反向依赖 UI。
@@ -61,20 +60,16 @@ MinimalTXTApp
 ## 5. 编辑菜单（任意位置长按 + 层级菜单）
 
 - 有两套官方入口，共用 `buildMenu(selected:)`：系统原生长按走 `UITextViewDelegate.editMenuForTextIn`（保留选字与拖拽手柄），空白区域长按由 `UILongPressGestureRecognizer` 补位、`UIEditMenuInteraction.presentEditMenu(with:)` 唤出同一菜单。
-- 编辑菜单保持系统默认（不再覆写 `editMenuForTextIn`，也没有「更多」分组）；大爆炸与保存文件由键盘上方三枚胶囊提供（v2.9 起）。
+- 编辑菜单保持系统默认（不再覆写 `editMenuForTextIn`，也没有「更多」分组）；原先键盘上方的三枚胶囊（复制全文 / 大爆炸 / 保存文件）已在 v3.1 build 15 移除，入口改为右下角圆形悬浮「大爆炸」按钮。
 - 基础编辑通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）；有意忽略 `suggestedActions`，彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。「拷贝 / 剪切」执行后调用 `syncPasteboardChangeCount()`，避免下次进前台误收录。
 
 > 不用 `UIAction.Identifier.copy` 等常量：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，直接引用会在编译期报错。
 
-## 6. 保存文件（系统 `fileExporter`，不是文件夹书签）
+## 6. 保存文件（v3.1 build 15 已移除）
 
-> v2.2 起废弃「选一次目录、之后静默写入」的 `FolderSaver` 模式：真机上点「存入文件夹」直接闪退。
-
-- 菜单项改调 SwiftUI 原生 `fileExporter(isPresented:document:contentTypes:defaultFilename:onCompletion:onCancellation:)`；
-- 文稿类型 `ExportDocument: FileDocument`（**不是** `WritableDocument`——那是 iOS 27 才有的协议，本工程部署目标 17.0，用了 Archive 必挂）；
-- `contentTypes: [.utf8PlainText]`，默认文件名 `落纸.txt`，用户可选任意位置（含「我的 iPhone」与 iCloud 云盘）；
-- 成功 toast「已保存到『文件名』」，失败 toast「保存失败」，取消走 `onCancellation` 静默（HIG：取消不是错误）；
-- `FolderSaver.swift` 仍留在工程里但已无 UI 调用（`NoteStore.flush()` 里那行 `mirrorIfPossible` 是 no-op，`hasFolder` 永远 false），属无害遗留，后续可删。
+- v3.1 build 15 起整套保存文件导出功能已删除：`RootView` 里的 `fileExporter` / `ExportDocument` / `fileDialogDefaultDirectory`、键盘三胶囊工具栏（`KeyboardBar.swift`）与 `FolderSaver.swift`，以及 `NoteStore.flush()` 里的 `mirrorIfPossible` 调用。
+- 历史 TXT（`历史-YYYYMMDD-HHmmss.txt`）仍写入 App 自己的文件夹 Documents，用户仍可在「文件」App → 落纸 中查看，这部分不依赖 `FolderSaver`。
+- 更早的 v2.2 曾用 `fileExporter` + `FileDocument` 导出 `.txt`（注意**不是** iOS 27 才有的 `WritableDocument`，部署目标 17.0 用了 Archive 必挂），现一并移除。
 
 ## 7. 分词（大爆炸）
 
@@ -96,6 +91,7 @@ MinimalTXTApp
   - v3.1 build 14：弹窗展示期间 `onKeyboardLock(true)` → `NoteStore.isKeyboardLocked` → `EditorView` 令正文 `resignFirstResponder / isEditable=false / isSelectable=false`（并拦 `textViewShouldBeginEditing` / `shouldChangeTextIn`），关闭时恢复；`presentingViewController.view` 上加透明 shield 接住面板外点击（tap 关闭弹窗、不穿透正文）；去掉外层 `UIGestureRecognizerDelegate` 遗留；
   - 仅标题栏拖动：不改系统 sheet drag pan 的 delegate/target/failure requirement；改为在 `presentedView` 上自加 `HeaderDragFilter` 的 pan，`gestureRecognizerShouldBegin` 判定起点在顶部标题栏带（`topInset + 56`）且纵向为主才启动，松手按位移方向 `sheet.animateChanges` 在 medium ↔ large 间切换（不碰 `scrollView.panGestureRecognizer.delegate`、不建 failure requirement）；
   - 画选取消：`.began` 记录 `pickedBeforeDrag`（基线）；`.changed` 路径 `anchor..当前词` 与 baseline 做 XOR（`appliedRange` 去重），指尖回缩/路径变短自动撤销；位移 < 6pt 视为点按：toggle 该词。
+  - v3.1 build 15：删除键盘上方三胶囊工具栏（`KeyboardBar.swift`）、`FolderSaver.swift`、`fileExporter` / `ExportDocument` 整套保存文件导出功能；首页改为右下角圆形悬浮「大爆炸」按钮（`glassEffect(.regular.interactive(), in: .circle)`，iOS 26 以下用 `ultraThinMaterial` 圆底 + 细描边），用 `KeyboardInsetObserver` 监听 `keyboardWillChangeFrame` 计算「键盘插入高度 − 底部安全区」并随键盘上移/收起回位；`BigBangSheetController` 设 `isModalInPresentation = true` 禁止下滑关闭，`presentationControllerDidAttemptToDismiss` 里把档位复位；`ChipBoardView.scrollView.alwaysBounceVertical = true` 让滚到顶的下拉由滚动视图自己回弹；点按用独立 `UITapGestureRecognizer`（`scrollView` 上）按 `chipID(at:)` 命中后 toggle `picked` 并 `onSetPicked`；`handleSelect` 的 `.changed` 先本地写 `picked = target` 再回调，`.ended` 只收尾不 toggle。
 
 ## 8. 自检：容易出错的地方
 
@@ -117,7 +113,7 @@ MinimalTXTApp
 | 触点 | 官方依据 | 本 App 处理 | 状态 |
 |---|---|---|---|
 | 状态栏/底部边缘 | HIG《状态栏》：滚动内容不能与系统区域硬撞 | iOS 26 `UIScrollEdgeEffect` 只对有固定栏的页面生效；改为正文铺满整屏 + `CAGradientLayer` 上下渐隐蒙版（`SoftEdgeTextView`），`contentInset` 手动按窗口安全区设置 | 已修（v2.3） |
-| 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑 + 「更多」（**带标题**才渲染出 › 箭头，空标题会变成空项）；二级仅大爆炸与存到文件夹 | 已修（v2.2） |
+| 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑（拷贝 / 剪切 / 粘贴 / 全选），保持系统默认菜单，不加「更多」分组；大爆炸改由右下角圆形悬浮按钮打开 | 合格（v3.1 build 15 简化） |
 | 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | 长按即选中落点下的词并弹菜单；按住继续滑动按原生手感扩选文字；不要求先选字 | 已修（v2.3） |
 | 标准编辑动作 | `UIResponderStandardEditActions` | `sendAction` 派发 `copy:` / `cut:` / `paste:` / `selectAll:` | 合格 |
 | 触感反馈 | HIG《提供触感反馈》：impact 对应「卡入到位」，按质量选样式 | 半程 `.light`，拉出/返回 `.rigid`（刚性干脆、不过重），复用实例并 `prepare()` | 已修（v2.1） |
@@ -130,10 +126,10 @@ MinimalTXTApp
 | 深色模式与材质 | HIG Color / Materials | 语义色 `.label` / `.systemBackground` / `.secondarySystemFill`、`.ultraThinMaterial`，明暗两套图标 | 合格 |
 | 启动画面 | HIG Launch Screen | `UILaunchScreen` + `LaunchPaper` 颜色 | 合格 |
 | 模态呈现 | HIG Sheets | `.presentationDetents([.medium, .large])`、拖拽指示、材质背景 | 合格 |
-| 保存文件 | SwiftUI `fileExporter` + `FileDocument`（iOS 14+） | 菜单「存到文件夹」改为系统文件选择器，`contentTypes: [.utf8PlainText]`、默认名 `落纸.txt`、默认目录 Documents（`fileDialogDefaultDirectory`，iOS 17+）；`onCancellation` 静默（取消不当错误）；`UIFileSharingEnabled` 打开，文件 App 可看到 Documents | 已修（v2.2，修复闪退） |
+| 保存文件 | SwiftUI `fileExporter` + `FileDocument`（iOS 14+） | v3.1 build 15 已移除保存文件导出功能、`ExportDocument`、`FolderSaver` 与键盘三胶囊；历史 TXT 仍写 Documents，文件 App 可见 | 已移除（v3.1 build 15） |
 | 编辑菜单可用性 | 原生编辑器（备忘录/信息）行为：动作按状态灰掉 | 无选区时「拷贝/剪切」禁用、剪贴板无文本时「粘贴」禁用、空文档时「全选」禁用（`UIAction.attributes: .disabled`） | 已补（v2.2） |
 | 隐私与剪贴板 | iOS 16+ 粘贴权限、最小必要读取 | 仅 `.active` / `onAppear` 读 `UIPasteboard.general`，同步 `changeCount` 防自收 | 合格 |
-| 后台生命周期 | App Lifecycle | `.inactive` 提交输入法组合态，`.background` 立即原子写 + 文件夹镜像 | 合格 |
+| 后台生命周期 | App Lifecycle | `.inactive` 提交输入法组合态，`.background` 立即原子写（不再做文件夹镜像） | 合格 |
 | 动态类型 Dynamic Type | HIG Typography | 正文固定 17pt，属产品有意取舍：保持原文排版一致、代码不因字号变化折行失控；辅助文案同样固定字号 | 已知取舍 |
 
 ## 10. 已知未做（M1）

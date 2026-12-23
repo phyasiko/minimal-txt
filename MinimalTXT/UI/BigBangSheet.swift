@@ -180,6 +180,9 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
             }
         }
         modalPresentationStyle = .pageSheet
+        // 禁止「下滑关闭」：面板只能由标题栏拖动切档，内容区拖动不能把窗口拉走
+        // （UIKit 官方开关；不拦系统手势、不建 failure requirement，不碰 v2.8 闪退区）。
+        isModalInPresentation = true
         configureSheet()
     }
 
@@ -210,6 +213,16 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         onKeyboardLock?(false)
         removeWindowShield()
         onDismissed?()
+    }
+
+    /// `isModalInPresentation = true` 时用户仍可拖拽面板但不会被关闭：
+    /// 这里把档位复位回当前值，保证「非标题栏拖动不改变窗口大小，也不关闭」。
+    func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+        guard let sheet = sheetPresentationController,
+              let current = sheet.selectedDetentIdentifier else { return }
+        sheet.animateChanges {
+            sheet.selectedDetentIdentifier = current
+        }
     }
 
     // MARK: - 背景点击关闭 + 正文屏蔽层
@@ -385,6 +398,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     /// 当前划选手势已套用的路径集合（只在路径变化时回写，避免来回拖反复闪）。
     private var appliedRange: Set<Int> = []
     private weak var selectGesture: UIPanGestureRecognizer?
+    private weak var tapGesture: UITapGestureRecognizer?
 
     var onSetPicked: ((Set<Int>) -> Void)?
     var onScroll: ((CGFloat, CGFloat) -> Void)?
@@ -424,7 +438,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
-        scrollView.alwaysBounceVertical = false
+        // 始终允许纵向回弹：滚到顶继续下拉时由 scrollView 自己回弹，
+        // 而不是把手势交给系统 sheet（防止「按着词块往下拉，把面板一起带下去」）
+        scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.delegate = self
         addSubview(scrollView)
@@ -449,6 +465,14 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         select.delegate = self
         scrollView.addGestureRecognizer(select)
         selectGesture = select
+
+        // 点按：独立的 tap 才稳定命中（pan 需位移才识别，纯点按靠 .ended 不可靠）
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        scrollView.addGestureRecognizer(tap)
+        tapGesture = tap
     }
 
     // MARK: - 数据
@@ -607,21 +631,13 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             // 同时不因同一路径重复回调闪 UI。
             target.formSymmetricDifference(path)
             if target != picked {
+                // 先本地更新：SwiftUI 回灌前连续 .changed 也能拿到最新基线
+                picked = target
                 onSetPicked?(target)
             }
 
         case .ended:
-            let moved = max(abs(translation.x), abs(translation.y))
-            if moved < 6, let anchor = anchorID {
-                // 未进入划选：视为点按，toggle 该词（未选→选中，已选→取消）
-                var target = picked
-                if target.contains(anchor) {
-                    target.remove(anchor)
-                } else {
-                    target.insert(anchor)
-                }
-                if target != picked { onSetPicked?(target) }
-            }
+            // 点按由独立 tap 手势负责（见 handleTap）；这里只收尾划选
             endSelection()
 
         case .cancelled, .failed:
@@ -629,6 +645,24 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
         default:
             break
+        }
+    }
+
+    /// 点按词块：切换该词选中状态（未选→选，已选→取消，与滑动选词无关）。
+    /// 用独立 `UITapGestureRecognizer`：pan 需位移才识别，纯点按拿不到 `.ended`。
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        let point = gesture.location(in: contentView)
+        guard let id = chipID(at: point) else { return }
+        var target = picked
+        if target.contains(id) {
+            target.remove(id)
+        } else {
+            target.insert(id)
+        }
+        if target != picked {
+            picked = target
+            onSetPicked?(target)
         }
     }
 

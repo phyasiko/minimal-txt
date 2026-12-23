@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct RootView: View {
     /// 占位文案的额外上边距：让「粘贴进来…」落在状态栏下方，与正文首行齐平。
@@ -15,11 +14,13 @@ struct RootView: View {
 
     /// 大爆炸弹窗（系统原生 sheet）已 present 时持有它，防止重复弹出
     @State private var bangController: BigBangSheetController?
-    @State private var isExporting: Bool = false
-    @State private var exportContent: ExportDocument?
-    /// 等键盘收完再弹文件选择器：键盘工具栏的按钮点下瞬间键盘会开始收，
-    /// 这时候立刻 present 系统文件面板可能被系统拒掉（"presentation in progress"）。
-    @State private var pendingExport = false
+
+    /// 键盘顶边距屏幕底部的距离（0 = 键盘未弹出）：用于让右下角大爆炸按钮跟随键盘上移。
+    @State private var keyboardInset: CGFloat = 0
+
+    /// 悬浮大爆炸按钮的直径与边距（HIG：触控目标不小于 44×44pt）
+    private let bangButtonSize: CGFloat = 54
+    private let bangButtonMargin: CGFloat = 18
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -28,9 +29,7 @@ struct RootView: View {
 
             EditorView(
                 store: store,
-                onBigBang: { selection in openBigBang(selection) },
-                onSaveToFolder: { beginExport() },
-                onCopyAll: { store.copyToPasteboard(store.text) }
+                onBigBang: { selection in openBigBang(selection) }
             )
             // 铺满整屏（状态栏/底部横条之下），靠 SoftEdgeTextView 的渐隐蒙版柔和收边
             .ignoresSafeArea(.container, edges: [.top, .bottom])
@@ -42,6 +41,16 @@ struct RootView: View {
                     .padding(.leading, EditorStyle.insetLeft)
                     .padding(.top, EditorStyle.insetTop + safeTopPadding)
                     .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottomTrailing) {
+            if bangController == nil {
+                bangButton
+                    // 键盘弹出时按钮跟着抬到键盘上方；键盘收起时贴回底部安全区上方。
+                    .padding(.trailing, bangButtonMargin)
+                    .padding(.bottom, bangButtonMargin + keyboardInset)
+                    .transition(reduceMotion ? AnyTransition.opacity : .scale(scale: 0.9).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
@@ -58,26 +67,7 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? Animation.easeInOut(duration: 0.20) : .easeOut(duration: 0.22), value: store.toast)
-        .fileExporter(
-            isPresented: $isExporting,
-            document: exportContent,
-            contentTypes: [.utf8PlainText],
-            defaultFilename: "落纸.txt"
-        ) { result in
-            switch result {
-            case .success(let url):
-                store.showToast("已保存到「\(url.lastPathComponent)」")
-            case .failure:
-                store.showToast("保存失败")
-            }
-            exportContent = nil
-        } onCancellation: {
-            // 用户取消：静默，不弹提示（HIG：取消不应被视为错误）
-            exportContent = nil
-        }
-        // 默认打开本 App 的「文稿」目录（即沙盒 Documents，用户可在文件 App 里看到），
-        // 再自己往上选文件夹；iOS 17+ 才有这个修饰符，正好对上部署目标。
-        .fileDialogDefaultDirectory(Self.documentsDirectory)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: keyboardInset)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -94,22 +84,24 @@ struct RootView: View {
         .onChange(of: inbox.url) { _, _ in
             store.consumePendingImport()
         }
-        .onChange(of: isExporting) { _, presenting in
-            if !presenting, pendingExport {
-                presentExport()
-            }
-        }
         .onAppear {
             store.captureClipboardIfNeeded()
         }
+        .modifier(KeyboardInsetObserver(inset: $keyboardInset))
     }
 
-    /// `fileDialogDefaultDirectory(_:)` 的入参是 `URL?`（iOS 17 起）：
-    /// `urls(for:in:).first` 返回的是 `URL?`，直接传会让类型推断落在可选上；
-    /// 这里显式给一个确定存在的 `URL`（取不到就退回文档目录根，同样非可选）。
-    private static var documentsDirectory: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory())
+    /// 右下角圆形悬浮大爆炸按钮（跟随键盘上移）
+    private var bangButton: some View {
+        Button {
+            openBigBang("")
+        } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: bangButtonSize, height: bangButtonSize)
+        }
+        .modifier(BangButtonSurface())
+        .accessibilityLabel("大爆炸")
     }
 
     // MARK: - 大爆炸
@@ -118,6 +110,7 @@ struct RootView: View {
     /// 参数保留但忽略，只为兼容菜单调用的签名。
     private func openBigBang(_ selection: String) {
         _ = selection
+        guard bangController == nil else { return }
         // 打开前取消选区并收起键盘：页面干净（不留蓝色高亮），键盘也不会盖住面板
         if let tv = store.textView {
             let caret = tv.selectedRange.location
@@ -161,47 +154,63 @@ struct RootView: View {
         }
         return top
     }
+}
 
-    // MARK: - 保存到文件（系统原生 fileExporter）
+// MARK: - 悬浮按钮外观
 
-    private func beginExport() {
-        if let tv = store.textView, tv.isFirstResponder {
-            store.textView?.resignFirstResponder()
-            pendingExport = true
-            return
+/// 圆形大爆炸按钮外观：iOS 26 用系统 `glassEffect` 圆形玻璃材质；
+/// 更低版本退回系统材质 `ultraThinMaterial` + 细描边 + 阴影，明暗模式自动适配。
+private struct BangButtonSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(Circle())
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 5)
+                .contentShape(Circle())
         }
-        presentExport()
-    }
-
-    private func presentExport() {
-        pendingExport = false
-        guard exportContent == nil, !isExporting else { return }
-        exportContent = ExportDocument(text: store.text)
-        isExporting = true
     }
 }
 
-/// 供 `fileExporter` 导出的内存文稿：把当前页原文写入 .txt。
-///
-/// 用 `FileDocument`（iOS 14+）而不是 iOS 27 才有的 `WritableDocument`：
-/// 工程部署目标仍是 iOS 17.0（SDK 里没有 iOS 27 的协议），用了会在 Archive 直接失败。
-/// 想要 iOS 26 的 FileDocument 新写法也可以，但不必为此抬高部署目标。
-struct ExportDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.utf8PlainText]
-    static let writableContentTypes: [UTType] = [.utf8PlainText]
+// MARK: - 键盘跟随
 
-    let text: String
+/// 监听系统键盘的 frame 变化，把「键盘顶边距屏幕底部」的高度写入绑定：
+/// 键盘弹出时按钮随之上移，收起时回到原位。
+private struct KeyboardInsetObserver: ViewModifier {
+    @Binding var inset: CGFloat
 
-    init(text: String) {
-        self.text = text
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                update(with: note)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                inset = 0
+            }
     }
 
-    init(configuration: ReadConfiguration) throws {
-        let data = configuration.file.regularFileContents ?? Data()
-        self.text = String(decoding: data, as: UTF8.self)
+    private func update(with note: Notification) {
+        guard let window = keyWindow(),
+              let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        else { return }
+        // 键盘 frame 是屏幕坐标：顶边在窗口高度之外（或正好在底边）即视为收起。
+        // SwiftUI 的 bottom 对齐 overlay 本来就在底部安全区上方，所以按钮只需再抬高
+        // 「键盘插入高度 - 底部安全区高度」，正好贴到键盘顶边上方。
+        let keyboardHeight = frame.origin.y >= window.bounds.height
+            ? 0
+            : max(window.bounds.height - frame.origin.y, 0)
+        let value = max(keyboardHeight - window.safeAreaInsets.bottom, 0)
+        if abs(value - inset) > 0.5 {
+            inset = value
+        }
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
+    private func keyWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
     }
 }

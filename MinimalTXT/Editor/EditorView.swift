@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import ObjectiveC
 
 enum EditorStyle {
     static let fontSize: CGFloat = 17
@@ -100,8 +99,6 @@ final class SoftEdgeTextView: UITextView {
 struct EditorView: UIViewRepresentable {
     @ObservedObject var store: NoteStore
     let onBigBang: (String) -> Void
-    let onSaveToFolder: () -> Void
-    let onCopyAll: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -138,8 +135,6 @@ struct EditorView: UIViewRepresentable {
             textView.topEdgeEffect.isHidden = true
             textView.bottomEdgeEffect.isHidden = true
         }
-
-        textView.inputAccessoryView = context.coordinator.makeAccessoryBar()
 
         store.textView = textView
         context.coordinator.sync(to: textView, force: true)
@@ -223,36 +218,5 @@ struct EditorView: UIViewRepresentable {
                 textView.isSelectable = true
             }
         }
-
-        // MARK: - 键盘上方工具栏（三个胶囊，与系统键盘同款材质）
-
-        func makeAccessoryBar() -> UIView {
-            let bar = UIInputView(
-                frame: CGRect(x: 0, y: 0, width: 0, height: 56),
-                inputViewStyle: .keyboard
-            )
-            bar.autoresizingMask = [.flexibleWidth]
-            bar.allowsSelfSizing = true
-
-            let actions = KeyboardBarActions(
-                copy: { [weak self] in self?.parent.onCopyAll() },
-                bigBang: { [weak self] in self?.parent.onBigBang("") },
-                save: { [weak self] in self?.parent.onSaveToFolder() }
-            )
-            let host = UIHostingController(rootView: KeyboardBarView(actions: actions))
-            host.view.backgroundColor = .clear
-            host.view.translatesAutoresizingMaskIntoConstraints = false
-            bar.addSubview(host.view)
-            NSLayoutConstraint.activate([
-                host.view.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-                host.view.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-                host.view.topAnchor.constraint(equalTo: bar.topAnchor),
-                host.view.bottomAnchor.constraint(equalTo: bar.bottomAnchor)
-            ])
-            objc_setAssociatedObject(bar, &self.hostKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            return bar
-        }
-
-        private var hostKey: UInt8 = 0
     }
 }

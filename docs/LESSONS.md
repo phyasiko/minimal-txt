@@ -10,14 +10,14 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 14)`，显示名 `落纸`。
+当前版本 `3.1 (build 15)`，显示名 `落纸`。
 
 ---
 
 ## 二、用户已确认的真实需求（按优先级，别记错）
 
 1. **整页替换**：点进去直接读取剪贴板内容，自动替换整页；不追加、不加时间戳、不加任何装饰。界面只保留首页（不要历史页、不要首页历史前缀），旧页存成 App 文件夹里的 TXT（`历史-时间戳.txt`），最多 10 条、超出删最旧。
-2. **菜单极简**：分享/选字菜单里的简⇄繁、学习、自动填充、查询、翻译、搜索网页、共享等系统项全部不要；只留拷贝/剪切/粘贴/全选 + 大爆炸 + 存到文件夹。展开子菜单里只有大爆炸和存到文件夹，不要重复基础编辑项。
+2. **菜单极简**：分享/选字菜单里的简⇄繁、学习、自动填充、查询、翻译、搜索网页、共享等系统项全部不要；只留系统默认的拷贝/剪切/粘贴/全选，不加「更多」分组（v3.1 build 15 起不再有「存到文件夹」）。
 3. **手感**：历史页下拉要 Q 弹、有阻力、适中不弱的系统震动；历史页是整页替换，不是抽屉/浮层。
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
@@ -35,10 +35,9 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | `Config/Info.plist` | `CFBundleDisplayName=落纸`；`LSHandlerRank=Owner` 支持直接打开 .txt | 显示名改这里 |
 | `MinimalTXT/Core/Brand.swift` | `Brand.displayName = "落纸"` | 显示名集中定义 |
 | `MinimalTXT/Core/NoteStore.swift` | 当前页、剪贴板收录、落盘、历史 TXT（最多 10 条）、迁移 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
-| `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、键盘三胶囊工具栏 | 见第五节踩坑；**已无历史下拉、无自建遮罩** |
-| `MinimalTXT/App/RootView.swift` | 只有首页、大爆炸/文件导出入口、减弱动态效果 | 无历史页/转场 |
-| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、动态边缘柔化、词块划选） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
-| `MinimalTXT/Core/FolderSaver.swift` | 文件夹授权 + bookmark | 失败要让用户重选，不静默丢数据 |
+| `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、弹窗期间键盘锁 | 见第五节踩坑；已无键盘三胶囊、**已无历史下拉、无自建遮罩** |
+| `MinimalTXT/App/RootView.swift` | 只有首页、右下角圆形悬浮大爆炸按钮（跟随键盘）、减弱动态效果 | 无历史页/转场、无文件导出 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、动态边缘柔化、词块点按/划选、`isModalInPresentation` 防下滑关闭） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
 | `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
 | `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
 | `README.md` | 产品说明与状态 | 版本号要同步 |
@@ -48,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 13`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 15`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -416,6 +415,15 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 划选取消：`ChipBoardView.handleSelect` 改回「按下记 anchor + pickedBeforeDrag 基线；`.changed` 用 anchor..当前词的路径集合与 baseline XOR；路径与上次相同（appliedRange）不回写；点按（位移 < 6）toggle 该词」。注意「回划取消」= 指尖缩回后路径变短，XOR 自动撤销之前扩进去的选中；如果手指划回经过已选中的词，则那条路径上的已选词会被取消。之前以为 `didToggleAnchor` 丢失是因为旧逻辑只 `if !picked.contains(id) { onToggle }`，永远不会取消。
 - 文档/版本：3.1 build 14（Debug/Release 两处 `CURRENT_PROJECT_VERSION=14`）。
 
+### 49. v3.1 build 15：右下角圆形大爆炸按钮（跟随键盘）+ 去掉复制/保存文件 + 弹窗不随普通拖动下滑 + 点按 toggle
+- 去掉的功能：键盘上方三胶囊（`KeyboardBar.swift` 已删）、`EditorView` 的 `inputAccessoryView`/`makeAccessoryBar`、`RootView` 的 `fileExporter`/`ExportDocument`/`fileDialogDefaultDirectory`/`beginExport`/`presentExport`、`FolderSaver.swift`（已删）及 `NoteStore.flush()` 里的 `mirrorIfPossible`。工程是 `PBXFileSystemSynchronizedRootGroup`，直接删文件即自动出列表。
+- 圆形悬浮按钮：`RootView` 的 `.overlay(alignment: .bottomTrailing)` 放 54pt 圆形 `Image(systemName: "sparkles")`；iOS 26 用 `.glassEffect(.regular.interactive(), in: .circle)`，低版本 `ultraThinMaterial` 圆底 + 细描边 + 阴影。`openBigBang` 之前先 `guard bangController == nil`。
+- 键盘跟随：`KeyboardInsetObserver` 监听 `keyboardWillChangeFrame` / `keyboardWillHide`，用 `keyboardHeight = window.bounds.height - frame.origin.y`（顶边超出窗口即为 0），`inset = max(keyboardHeight - window.safeAreaInsets.bottom, 0)`；按钮 `.padding(.bottom, 18 + inset)`。SwiftUI bottom overlay 本身已在底部安全区上方，所以要减 `safeAreaInsets.bottom`。
+- 弹窗不随普通拖动下滑：`BigBangSheetController` 设 `isModalInPresentation = true`，并实现 `presentationControllerDidAttemptToDismiss` 把 `selectedDetentIdentifier` 复位；`ChipBoardView.scrollView.alwaysBounceVertical = true`（原来是 `false`）让滚到顶继续下拉由滚动视图自己回弹。仍不碰系统 sheet drag pan 的 delegate/failure requirement。仅 `HeaderDragFilter`（标题栏带 `topInset + 56` 起手、纵向为主、松手位移 >60pt `animateChanges` 切档）能切换档位。
+- 点按 toggle 根因：原逻辑靠划选 `pan` 的 `.ended` 且位移 <6pt 判断点按；但 `UIPanGestureRecognizer` 需要位移才进 `.began/.changed/.ended`，纯点按拿不到 `.ended` → 点已选词取消不了。改法：`scrollView` 上加独立 `UITapGestureRecognizer`（`numberOfTapsRequired=1`、`cancelsTouchesInView=false`、`delegate=self`），`handleTap` 用 `gesture.location(in: contentView)` + `chipID(at:)` 命中后 toggle `picked` 并 `onSetPicked`；`handleSelect` 的 `.ended` 只 `endSelection()` 不再 toggle。
+- 划选连续 `.changed`：先本地写 `picked = target` 再 `onSetPicked`，保证 SwiftUI 回灌前下一次 `.changed` 读到最新基线；路径 = `anchor..当前词` 与 `pickedBeforeDrag` 做 XOR（`appliedRange` 去重），回划自动取消。基线语义（已选词划过去会取消、回缩恢复）**未改**，用户要的就是两侧都 toggle。
+- 版本：3.1 build 15（两处 `CURRENT_PROJECT_VERSION=15`）。本轮用户未说「推送/编译」，只改代码+文档、未 commit/push/触发构建。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。
@@ -429,6 +437,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 七、待补充（轮转时如有新增就继续加）
 
+- [ ] 真机确认（build 15）：圆形大爆炸按钮随键盘上移/收起（外接键盘、旋转、键盘带候选条）、点已选词取消/点未选词选中、划选竖向抖动不误点、文档滚到顶继续下拉面板不跟着滑、只有标题栏能切档、点弹窗外关闭、点外部不穿透正文
 - [ ] 真机确认：状态栏模糊观感、长按二级菜单、历史页返回手势、rigid 触感强度、大爆炸原生 sheet 的惯性/吸附/变暗
 - [ ] 是否做代码显示（等宽/高亮，用户曾问「代码显示有没有处理过」）
 - [ ] 动态类型是否要放开（当前固定 17pt，已列为有意取舍）
