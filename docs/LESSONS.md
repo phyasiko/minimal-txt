@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 18)`，显示名 `落纸`。
+当前版本 `3.1 (build 19)`，显示名 `落纸`。
 
 ---
 
@@ -22,7 +22,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
-7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动，其它区域不能拖动、点外部关闭；词块支持点按 toggle、回划取消选中（路径 XOR baseline）。
+7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动，其它区域不能拖动、点外部关闭；词块支持点按 toggle、划选按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -37,7 +37,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | `MinimalTXT/Core/NoteStore.swift` | 当前页、剪贴板收录、落盘、历史 TXT（最多 10 条）、迁移 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
 | `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、弹窗期间键盘锁 | 见第五节踩坑；已无键盘三胶囊、**已无历史下拉、无自建遮罩** |
 | `MinimalTXT/App/RootView.swift` | 只有首页、右下角圆形悬浮大爆炸按钮（跟随键盘）、减弱动态效果 | 无历史页/转场、无文件导出 |
-| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、动态边缘柔化、词块点按/划选、`isModalInPresentation` 防下滑关闭） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、固定导航栏+词块边缘渐隐、词块点按/划选、`isModalInPresentation` 防下滑关闭） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
 | `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
 | `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
 | `README.md` | 产品说明与状态 | 版本号要同步 |
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 18`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 19`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -451,6 +451,11 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法：改成固定柔和渐隐（同首页 `SoftEdgeTextView` 的 `CAGradientLayer` mask 做法）：`topStop = 14 / height`、`bottomStop = 1 - 22 / height`，不再看 `contentOffset`/`maxOffset`，与内容高度、滚动位置无关。
 - 版本：3.1 build 18。本轮用户未说「推送/编译/构建」，只改代码+文档。
 - 风险/验证点：短内容时首行/末行也会被淡淡渐隐（与首页一致，可接受）；真机确认没填满时上滑底部过渡仍清晰、填满时上下都过渡。
+### 53. v3.1 build 19：顶部标题栏当导航栏独立于文字渐隐 + 拉大切档两侧空隙动画优化 + 整体架构检查
+- 问题 1（第一行与边缘过渡重合）：标题栏本来就在 `ChipBoardView` 外，但词块首行排在 y=2，正好压在顶部 14pt 渐隐带里。处理：明确 `header` 为固定导航栏（「大爆炸」「复制」不渐隐），词块滚动区加 `contentInset.top = topFadeHeight(16)`、`bottom = bottomFadeHeight(22)`，渐隐带高度与留白共用常量；`pendingTopSnap` 首次/重建词块后把 offset 对齐 `-contentInset.top`（切档旋转不重置滚动位置）；细滚动条 `offset`/`total` 折算掉 contentInset，避免进度首段偏移。
+- 问题 2（往上拉大时左右两侧空隙消失动画突兀）：最大档位原来是 custom `maximumDetentValue`，系统只按高度插值，宽度边距/圆角跳变。改用内置 `.large()`，由系统统一对高度、两侧边距与圆角做连续插值；`sheet.animateChanges` 闭包内补 `self.view.layoutIfNeeded()`，词块宽度随 sheet 外框同事务变化。
+- 整体架构检查结论：导航栏拖动 `HeaderDragFilter`（`presentedView`、起点 `topInset + 56` 内）与词块区拦截 `ContentVerticalDragBlock`（挂在 `ChipBoardView`，不含 header）作用域不重叠；划选冻结 `isScrollEnabled = false` 不影响 `contentInset` 与点按 tap；`medium` 仍 custom 0.52、`large` 内置 `.large()`，`ids.first!`/`ids.last!` 与 detents 顺序一致；闭包均 `[weak self]`、filter 代理属性均 weak，无循环引用；无已删导出功能残留。
+- 版本：3.1 build 19（两处 `CURRENT_PROJECT_VERSION=19`）。用户已明确授权三点完成后直接推送编译。
 
 ## 六、新的提问给轮转后的自己
 

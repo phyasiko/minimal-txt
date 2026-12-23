@@ -36,6 +36,7 @@ struct BigBangSheetContent: View {
         }
     }
 
+    /// 顶部导航栏（「大爆炸」/「复制」）：固定在词块区之外、独立一层，不参与任何边缘过渡。
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             Text("大爆炸")
@@ -129,7 +130,7 @@ struct BigBangSheetContent: View {
 // MARK: - 系统原生 sheet 承载
 
 /// 大爆炸弹窗：用系统 `UISheetPresentationController`（与「文件」App 同款原生 sheet）。
-/// - 默认半屏（自定义 medium 0.52），可上拉到全屏（自定义 large = 系统最大高度，贴顶）；
+/// - 默认半屏（自定义 medium 0.52），可上拉到全屏（系统内置 `.large()`，连续插值两侧留白与圆角）；
 /// - 半屏时背景不变暗、可透出原文；到全屏才变暗；
 /// - 圆角、材质、安全区交系统；不自绘 grabber 横条；
 /// - 只有顶部标题栏（「大爆炸」/「复制」那一行）能拖动 sheet；其它区域拖动不会拽走面板；
@@ -225,8 +226,8 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         onDismissed?()
     }
 
-    /// `isModalInPresentation = true` 时用户仍可拖拽面板但不会被关闭：
-    /// 这里把档位复位回当前值，保证「非标题栏拖动不改变窗口大小，也不关闭」。
+    /// `isModalInPresentation = true` 时系统下滑手势不会直接关闭面板：
+    /// 若系统仍有位移尝试，这里把档位复位回当前值，保证「非标题栏拖动不改变窗口大小，也不关闭」。
     func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
         guard let sheet = sheetPresentationController,
               let current = sheet.selectedDetentIdentifier else { return }
@@ -334,6 +335,8 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         guard target != current else { return }
         sheet.animateChanges {
             sheet.selectedDetentIdentifier = target
+            // 把内容布局也放进同一个动画事务，让词块宽度随 sheet 外框一起过渡
+            self.view.layoutIfNeeded()
         }
     }
 
@@ -348,13 +351,9 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         ) { context -> CGFloat? in
             (context.maximumDetentValue * Self.mediumFraction).rounded()
         }
-        // 最大档位直接用系统最大高度：和官方全屏 sheet 一样贴到顶部、
-        // 保留系统圆角与安全区，不再手动减 44 露出底层
-        let large = UISheetPresentationController.Detent.custom(
-            identifier: .init("bigbang.large")
-        ) { context -> CGFloat? in
-            context.maximumDetentValue
-        }
+        // 最大档位用系统内置 `.large()`（而不是 custom 最大高度）：系统的跟手拖动与吸附
+        // 才会对「高度、两侧空隙（宽度边距）、圆角」做同一套连续插值，避免拉大时两侧留白突兀跳变。
+        let large = UISheetPresentationController.Detent.large()
 
         sheet.detents = [medium, large]
         sheet.selectedDetentIdentifier = medium.identifier
@@ -499,6 +498,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private var layoutWidth: CGFloat = 0
     private var lastLayoutBottomInset: CGFloat = -1
 
+    /// 首次布局 / 重建词块后，把词块对齐到顶部渐隐带之下（首行不被渐隐压住）
+    private var pendingTopSnap = true
+
     private var anchorID: Int?
     /// 划选开始前（按下时）的选中集合，作为本次手势的 baseline，回划可恢复。
     private var pickedBeforeDrag: Set<Int>?
@@ -525,6 +527,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private static let lineSpacing: CGFloat = 5
     /// 词块高度：贴近字高（15pt 字 + 上下各约 7pt），单字词块约 29×30pt，接近窄正方形
     private static let chipMinHeight: CGFloat = 30
+    /// 顶部/底部边缘过渡的渐隐高度（同时用作滚动区 contentInset，让首末行默认不被淡掉）
+    private static let topFadeHeight: CGFloat = 16
+    private static let bottomFadeHeight: CGFloat = 22
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -559,6 +564,11 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         // 而不是把手势交给系统 sheet（防止「按着词块往下拉，把面板一起带下去」）
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
+        // 顶部/底部各留出一段「过渡专用留白」：只有滚动进入这段的词块文字才参与渐隐，
+        // 首行与末行默认位置清晰，不与边缘过渡重合；上面的「大爆炸 / 复制」导航栏完全不受影响。
+        scrollView.contentInset = UIEdgeInsets(
+            top: Self.topFadeHeight, left: 0, bottom: Self.bottomFadeHeight, right: 0
+        )
         scrollView.delegate = self
         addSubview(scrollView)
 
@@ -615,6 +625,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         chipViews.removeAll()
         chipFrames.removeAll()
 
+        pendingTopSnap = true
         for chip in chips {
             let label = UILabel()
             label.text = chip.text
@@ -687,6 +698,11 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         if scrollView.contentSize != target {
             scrollView.contentSize = target
         }
+        if pendingTopSnap {
+            pendingTopSnap = false
+            let top = scrollView.contentInset.top
+            scrollView.setContentOffset(CGPoint(x: 0, y: -top), animated: false)
+        }
         updateEdgeFade()
     }
 
@@ -700,8 +716,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edgeFadeLayer.frame = bounds
-        let topStop = min(14 / height, 0.45)
-        let bottomStop = max(1 - 22 / height, topStop)
+        let topStop = min(Self.topFadeHeight / height, 0.45)
+        let bottomStop = max(1 - Self.bottomFadeHeight / height, topStop)
         edgeFadeLayer.locations = [0, NSNumber(value: topStop), NSNumber(value: bottomStop), 1]
         CATransaction.commit()
     }
@@ -848,7 +864,11 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 extension ChipBoardView: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateEdgeFade()
-        onScroll?(scrollView.contentOffset.y, contentView.bounds.height)
+        // 折算成「去掉顶部过渡留白后的位移 / 含上下留白的内容总高」，细滚动条首尾与渐隐留白对齐
+        let offset = scrollView.contentOffset.y + scrollView.contentInset.top
+        let total = scrollView.contentSize.height
+            + scrollView.contentInset.top + scrollView.contentInset.bottom
+        onScroll?(offset, total)
     }
 }
 

@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 18）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 19）
 
-> 显示名「落纸」，版本 3.1（build 18）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 19）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -99,6 +99,7 @@ MinimalTXTApp
   - 注：v3.1 build 15 的 `KeyboardInsetObserver` 描述已被 build 17 取代（见上一条），历史记录保留。
 
   - v3.1 build 18：`ChipBoardView.updateEdgeFade()` 改为固定柔和渐隐（`CAGradientLayer` mask，`topStop = 14/height`、`bottomStop = 1 - 22/height`），不再按 `contentSize`/`contentOffset` 判断「是否可滚」来收起（修复内容不足一屏时上滑失去边缘模糊过渡的问题）。
+  - v3.1 build 19：①「大爆炸 / 复制」标题栏作为固定导航栏独立在 `ChipBoardView` 之外（渐隐 mask 只挂在 `ChipBoardView.layer`，标题栏永不参与渐隐）；词块滚动区加固定过渡留白 `contentInset.top = 16` / `bottom = 22`（`topFadeHeight`/`bottomFadeHeight` 同时作为渐隐带高度），`pendingTopSnap` 在首次布局/重建词块时把 `contentOffset.y` 对齐到 `-contentInset.top`，首行默认排在渐隐带下方，上滑进入渐隐带才淡出；细滚动条回调把 `contentOffset` 折算掉顶部留白、总高含上下 contentInset。②最大档位 `large` 由 custom `maximumDetentValue` 改为系统内置 `UISheetPresentationController.Detent.large()`，让系统对高度、两侧宽度边距（拉大时两侧空隙收拢）和圆角做同一套连续插值；`applyHeaderDrag` 在 `sheet.animateChanges` 内同时 `self.view.layoutIfNeeded()`，内容与外框同事务过渡。
 ## 8. 自检：容易出错的地方
 
 | 风险点 | 处理 |
