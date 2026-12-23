@@ -1,5 +1,4 @@
 import UIKit
-import Combine
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
@@ -19,18 +18,5 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         ImportInbox.shared.receive(url)
         return true
-    }
-}
-
-final class ImportInbox: ObservableObject {
-    static let shared = ImportInbox()
-    @Published var url: URL?
-
-    private init() {}
-
-    func receive(_ url: URL) {
-        DispatchQueue.main.async { [weak self] in
-            self?.url = url
-        }
     }
 }

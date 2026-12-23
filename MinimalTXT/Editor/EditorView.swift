@@ -29,13 +29,16 @@ struct EditorView: UIViewRepresentable {
         textView.tintColor = UIColor(named: "AccentColor") ?? UIColor.systemBlue
         textView.font = EditorStyle.font
         textView.text = store.text
+        context.coordinator.lastKnownText = store.text
 
         textView.isEditable = true
         textView.isSelectable = true
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        textView.contentInsetAdjustmentBehavior = .never
+        // 顶部：让 UIKit 自动把安全区计入内容内边距，正文会停在状态栏下方，
+        // 滚动时从系统自带的模糊边缘滑过——我们不额外画遮罩。
+        textView.contentInsetAdjustmentBehavior = .scrollEdge
 
         // 代码友好：关掉系统会“改掉你写的字”的那些开关
         textView.smartQuotesType = .no
@@ -57,13 +60,16 @@ struct EditorView: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.parent = self
 
-        if textView.text != store.text {
+        // 只有外部改动了正文（收录剪贴板 / 导入 / 大爆炸插入）才回灌，
+        // 否则每敲一个字都会重设 text、丢光标位置。
+        if context.coordinator.lastKnownText != store.text, textView.text != store.text {
             let selection = textView.selectedRange
             textView.text = store.text
             let length = (store.text as NSString).length
             let location = min(selection.location, length)
             let selLength = min(selection.length, length - location)
             textView.selectedRange = NSRange(location: location, length: selLength)
+            context.coordinator.lastKnownText = store.text
         }
 
         if context.coordinator.lastScrollToken != store.scrollToken {
@@ -76,12 +82,14 @@ struct EditorView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: EditorView
         var lastScrollToken = 0
+        var lastKnownText: String = ""
 
         init(_ parent: EditorView) {
             self.parent = parent
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            lastKnownText = textView.text
             parent.store.text = textView.text
         }
 

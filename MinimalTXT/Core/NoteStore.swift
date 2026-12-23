@@ -48,11 +48,10 @@ final class NoteStore: ObservableObject {
         snapshotDir = docs.appendingPathComponent("Snapshots", isDirectory: true)
         try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
 
+        // 先读旧内容，再把它留一份快照；顺序反了会把新内容当成旧版留档。
+        let saved = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         rotateSnapshot()
-
-        if let saved = try? String(contentsOf: fileURL, encoding: .utf8) {
-            text = saved
-        }
+        text = saved
 
         JiebaTokenizer.shared.prepare()
     }
@@ -111,9 +110,13 @@ final class NoteStore: ObservableObject {
     }
 
     /// 进入前台时调用。changeCount 没变就什么都不做。
+    /// 注意：只有「用户复制了新东西」changeCount 才会变，
+    /// 自己写剪贴板（copyToPasteboard）时会把 lastChangeCount 同步到同一个值，所以不会自收。
     func captureClipboardIfNeeded() {
         let pasteboard = UIPasteboard.general
         let current = pasteboard.changeCount
+        // 这里必须读内存里的 lastChangeCount 即时判断，
+        // 不能在中间插入任何可能触发重入的调用。
         if current == lastChangeCount { return }
 
         guard pasteboard.hasStrings, let raw = pasteboard.string else {
@@ -121,10 +124,22 @@ final class NoteStore: ObservableObject {
             return
         }
 
-        lastChangeCount = current
         let content = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastChangeCount = current
         guard !content.isEmpty else { return }
+        // 同一段文字若已经在正文尾部，就不再追加（防止 onAppear 与 scenePhase 各触发一次）
+        if let last = lastSectionText(), last == content { return }
         appendSection(content)
+    }
+
+    /// 取正文最后一段的正文部分（不含时间戳行），用于重复收录判断。
+    private func lastSectionText() -> String? {
+        guard !text.isEmpty else { return nil }
+        let parts = text.components(separatedBy: "\n\n")
+        guard let tail = parts.last else { return nil }
+        // 段落形如 "M / d  HH:mm\n内容"
+        guard let newline = tail.firstIndex(of: "\n") else { return tail }
+        return String(tail[tail.index(after: newline)...])
     }
 
     private func appendSection(_ content: String) {

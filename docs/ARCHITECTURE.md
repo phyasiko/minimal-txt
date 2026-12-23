@@ -1,5 +1,7 @@
 # 架构与自检（M0）
 
+> 显示名 OneStep（Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径）。
+
 ## 1. 模块图
 
 ```

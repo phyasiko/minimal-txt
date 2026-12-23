@@ -3,12 +3,17 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct RootView: View {
+    /// 占位文案的额外上边距：让「粘贴进来…」落在状态栏下方，与正文首行齐平。
+    private let safeTopPadding: CGFloat = 54
+
+    // 品牌名统一在 Brand.displayName，改一处即可。
+
     @ObservedObject var store: NoteStore
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var inbox = ImportInbox.shared
-    @StateObject private var folderSaver = FolderSaver.shared
+    @ObservedObject private var inbox = ImportInbox.shared
+    @ObservedObject private var folderSaver = FolderSaver.shared
 
-    @State private var bangPayload: BangPayload? = nil
+    @State private var bangPayload: BangPayload?
     @State private var showFolderPicker = false
 
     var body: some View {
@@ -27,7 +32,7 @@ struct RootView: View {
                     .font(.system(size: EditorStyle.fontSize))
                     .foregroundStyle(Color(.tertiaryLabel))
                     .padding(.leading, EditorStyle.insetLeft)
-                    .padding(.top, EditorStyle.insetTop)
+                    .padding(.top, EditorStyle.insetTop + safeTopPadding)
                     .allowsHitTesting(false)
             }
         }
@@ -38,7 +43,6 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.toast)
         .sheet(item: $bangPayload) { payload in
             BigBangSheet(payload: payload) { action in
                 handleBangAction(action)

@@ -27,25 +27,35 @@ struct BigBangSheet: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 2)
-                .padding(.bottom, 20)
+                .padding(.bottom, 22)
             }
-
-            footer
         }
     }
 
+    /// 只有一行：左边「大爆炸」，右上角「复制」。选中词块后才亮。
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center, spacing: 12) {
             Text("大爆炸")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+
             Spacer()
-            Text("\(payload.chips.count) 个词")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+
+            Button {
+                onAction(.copy(selectedText))
+                dismiss()
+            } label: {
+                Text("复制")
+                    .font(.system(size: 15, weight: .medium))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+            }
+            .disabled(picked.isEmpty)
+            .animation(.easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
     }
 
     private func chipView(_ chip: BangChip) -> some View {
@@ -75,43 +85,5 @@ struct BigBangSheet: View {
                     picked.insert(chip.id)
                 }
             }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 10) {
-            Text(picked.isEmpty ? "点词即可选" : "已选 \(picked.count) 个")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button {
-                onAction(.insert(selectedText))
-                dismiss()
-            } label: {
-                Text("插入")
-                    .font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .disabled(picked.isEmpty)
-
-            Button {
-                onAction(.copy(selectedText))
-                dismiss()
-            } label: {
-                Text(picked.isEmpty ? "复制" : "复制 \(picked.count) 个词")
-                    .font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(picked.isEmpty)
-        }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 14)
     }
 }
