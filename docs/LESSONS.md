@@ -258,6 +258,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 弹窗入口从 `.overlay` 改为 `host.present(controller, animated: true)`，`host` 用 `connectedScenes → keyWindow → 最上层 presentedViewController` 取；关闭用 `presentationControllerDidDismiss` 与 `dismiss(animated:completion:)` 双保险清 `bangController`。
 - 词块区仍保留 UIKit（`ChipBoardView`）：横向划选 vs 纵向滚动的方向分工没变；纵向拖到列表底后 `UIScrollView` 会把手势交给系统 sheet 收缩，这是原生行为。
 
+
+### 32. SwiftUI struct 不能遵守类协议（`UIAdaptivePresentationControllerDelegate`）
+- `extension RootView: UIAdaptivePresentationControllerDelegate` 编译报错：`non-class type 'RootView' cannot conform to class protocol 'UIAdaptivePresentationControllerDelegate' / 'NSObjectProtocol'`。
+- 准则：凡是 `NSObjectProtocol` 系协议（`UIGestureRecognizerDelegate`、`UIAdaptivePresentationControllerDelegate`、`UITextViewDelegate` 等），代理必须是一个 `NSObject` 子类；最省事的做法是让承载它的 `UIViewController` 子类自己遵守（`BigBangSheetController: UIViewController, UIAdaptivePresentationControllerDelegate`），不要给 SwiftUI View 加扩展。
+
+### 33. 继承 NSObject 的类实现 `gestureRecognizerShouldBegin` 必须 `override`
+- `NSObject` 已声明 `gestureRecognizerShouldBegin(_:)`，在 `UIView` 子类里写同名方法要加 `override`，否则报 `overriding declaration requires an 'override' keyword`；而 `gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:)` 只在 `UIGestureRecognizerDelegate` 扩展里，不需要 override。
+
+### 34. 传给 SwiftUI 内容视图的回调不能是 `let`
+- `BigBangSheetContent` 用成员初始化器注入 `onCopy` 后，控制器再 `rootView.onCopy = ...` 会报 `cannot assign to property: 'onCopy' is a 'let' constant`；凡是要在初始化后再接线的回调都声明为 `var`。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

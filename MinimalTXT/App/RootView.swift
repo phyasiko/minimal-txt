@@ -214,13 +214,16 @@ struct RootView: View {
     private func presentBigBang(chips: [BangChip]) {
         guard bangController == nil, let host = topViewController() else { return }
         let controller = BigBangSheetController(chips: chips)
-        controller.onCopyDone = { value in
-            store.copyToPasteboard(value)
+        // 用控制器自身作为 sheet 代理（NSObject 子类，可遵守类协议），不需额外包装对象
+        controller.onCopyDone = { [weak self] value in
+            self?.store.copyToPasteboard(value)
         }
-        controller.onDismissed = { [weak controller] in
-            if bangController === controller { bangController = nil }
+        // 下滑关闭或复制后都会走这里清理：弱引用控制器，控制器释放时比较结果仍为「非同一对象」→ 不误清
+        controller.onDismissed = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            if self.bangController === controller { self.bangController = nil }
         }
-        controller.presentationController?.delegate = self
+        controller.presentationController?.delegate = controller
         bangController = controller
         host.present(controller, animated: true)
     }
@@ -293,13 +296,6 @@ struct RootView: View {
     }
 }
 
-extension RootView: UIAdaptivePresentationControllerDelegate {
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if presentationController.presentedViewController is BigBangSheetController {
-            clearBigBang()
-        }
-    }
-}
 
 /// 供 `fileExporter` 导出的内存文稿：把当前页原文写入 .txt。
 ///

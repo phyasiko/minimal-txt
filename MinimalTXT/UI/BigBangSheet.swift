@@ -7,7 +7,7 @@ import UIKit
 /// 这里只负责内容：标题栏 + 词块区（点按/划动逐词选中、细滚动条）。
 struct BigBangSheetContent: View {
     let payload: BangPayload
-    let onCopy: (String) -> Void
+    var onCopy: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picked: Set<Int> = []
@@ -133,7 +133,7 @@ struct BigBangSheetContent: View {
 /// - 半屏时背景不变暗、可透出原文；到全屏才变暗；
 /// - 自带系统 grabber：点按 / 拖动跟手、惯性、吸附、橡胶带全部由系统实现；
 /// - 背景缩放变暗、圆角、底部安全区适配也都由系统处理。
-final class BigBangSheetController: UIViewController {
+final class BigBangSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     /// 复制动作完成后关闭弹窗并交给外层（写剪贴板）。
     var onCopyDone: ((String) -> Void)?
     /// 弹窗关闭后通知外层清理状态
@@ -174,6 +174,13 @@ final class BigBangSheetController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - UIAdaptivePresentationControllerDelegate
+
+    /// 用户下滑手势把弹窗关掉时清理状态（复制按钮是主动 dismiss，不走这里）
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        onDismissed?()
     }
 
     private func configureSheet() {
@@ -458,7 +465,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         true
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // 只有 UIPanGestureRecognizer 才有 translation(in:)；先安全转换再判位移方向
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let t = pan.translation(in: self)
