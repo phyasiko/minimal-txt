@@ -230,6 +230,23 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 ### 27. 一次切换只震一次：震动入口要唯一
 - 手势侧（scrollViewDidEndDragging）与结构侧（dismissHistory）都发了 `rigid`，一次切换震两下。准则：**震动只放一个地方**（本 App 放在 `RootView.dismissHistory()`），手势侧只发过冲过半程的提示性轻震。
 
+### 28. 交互式下拉 = 两页叠放 + 实时位移，不是「松手后才换页」
+- 用户要的是「拉下去的瞬间就能看到历史页、还不太清晰」——系统 sheet 的做法：下层页常驻，上层页跟着手指位移（`offset`），下层页随进度轻微缩放；松手按「进度 + 速度」吸附或弹回。
+- 实现：`ZStack { 历史页; 当前页.offset(y: pull) }`，`pull` 由 EditorView 的 `scrollViewDidScroll` 里过冲量换算（橡皮筋压缩位移 → 乘 3 还原手指位移），松手在 `scrollViewDidEndDragging` 里用 `panGestureRecognizer.velocity` 决策。
+- 不要用 `if/else + .transition(.move)` 冒充：那只有「松手后一次切换」，下拉过程中什么也看不到。
+
+### 29. SwiftUI `ScrollView + onTapGesture` 一旦手指有位移就被系统 pan 判为滚动
+- 用户反馈「只能单点，点着滑变成滚动」——`onTapGesture` 与 `UIScrollView` 的 pan 竞争，位移 > 0 就取消点击、交给滚动。
+- 解法：词块区改用 UIKit：`UIScrollView` + 自己加 `UIPanGestureRecognizer`（`minimumNumberOfTouches = maximumNumberOfTouches = 1`），
+  `gestureRecognizerShouldBegin` 按 `translation` 方向分工——横向划 = 选词，纵向划 = 滚动；
+  `shouldRecognizeSimultaneouslyWith` 返回 true 让两者并发。
+- 坑：`gestureRecognizerShouldBegin` 的参数是 `UIGestureRecognizer`，**没有 `translation(in:)`**，要先 `as? UIPanGestureRecognizer`（我在本轮就写错了一次，parse 查不出来，靠人工审）。
+- 点按与划选要区分：`.began` 只记 anchor，等横向位移 ≥ 6pt 才「进入划选并加选」；松手时若未进入划选态再 toggle —— 不然纵向滚动会误选词。
+
+### 30. 改完 UIKit 视图后要复查「有没有漏掉样式/布局触发」
+- `rebuildChipViews()` 重建了 label 却没设颜色 → 第一次渲染词块全无样式；`configure` 里 rebuild 之后要**无条件** `applyPickedStyles()`。
+- `setNeedsLayout` 之后 `layoutSubviews` 的 guard 若只看 `width`，bottomInset 变了会被提前 return → 把 bottomInset 也纳入判据。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

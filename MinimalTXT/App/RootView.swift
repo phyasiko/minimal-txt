@@ -20,6 +20,32 @@ struct RootView: View {
     /// 这时候立刻 present 系统文件面板可能被系统拒掉（"presentation in progress"）。
     @State private var pendingExport = false
 
+    /// 交互式下拉：首页可被拉下的位移（0 ~ -homeTravel）。
+    /// - 0：首页满屏；
+    /// - 负值：首页下移，下面历史页被实时露出来；
+    /// - -homeTravel：首页完全移出屏幕，历史页满屏。
+    @State private var pullOffset: CGFloat = 0
+
+    /// 当前页可下移的最大距离（= 屏幕高度）
+    private var homeTravel: CGFloat {
+        UIScreen.main.bounds.height > 0 ? UIScreen.main.bounds.height : 800
+    }
+
+    /// 首页位移：向下拉为正（露出历史页）；已落到历史页后固定为最大位移（完全移出）。
+    private var homeOffset: CGFloat {
+        store.isShowingHistory ? homeTravel : min(max(-pullOffset, 0), homeTravel)
+    }
+
+    /// 0（首页）→ 1（历史页），随下拉进度平滑变化，给下面的历史页做缩放/变亮的预览层次
+    private var pullProgress: CGFloat {
+        min(max(homeOffset / homeTravel, 0), 1)
+    }
+
+    /// 下面历史页的缩放：1.0 → 0.94（露出顶部时稍微小一点，像系统 sheet 的层次）
+    private var historyScale: CGFloat {
+        1 - 0.06 * pullProgress
+    }
+
     /// 页面转场动画（与「下拉拉出历史」同一套交互式弹簧，进出对称、看得见）。
     private var pageAnimation: Animation {
         EditorStyle.pageAnimation(reduceMotion: reduceMotion)
@@ -30,39 +56,48 @@ struct RootView: View {
             Color(.systemBackground)
                 .ignoresSafeArea()
 
-            Group {
-                if store.isShowingHistory {
-                    HistoryPageView(text: store.previousText) {
-                        dismissHistory()
-                    }
-                    // 铺满整屏（状态栏/底部横条之下），靠渐隐蒙版柔和收边，不再被安全区硬切
-                    .ignoresSafeArea(.container, edges: [.top, .bottom])
-                    // 从下方顶入（与「往下拉出历史」的手势方向一致，HIG Motion 要求转场方向匹配手势）
-                    .transition(
-                        reduceMotion
-                            ? AnyTransition.opacity
-                            : AnyTransition.move(edge: .bottom)
-                                .combined(with: .opacity)
-                                .combined(with: .scale(scale: 0.94, anchor: .bottom))
+            // 两页叠放（不用 if/else 互斥）：历史页在下、首页在上。
+            // 首页往下拉时，首页整体往下走的位移把下面真实的历史页露出来（实时预览），
+            // 松手按「拉过一半」吸附到历史页或弹回首页——这就是系统 sheet 的交互式转场。
+            ZStack(alignment: .top) {
+                // 下层：历史页（常驻。覆盖满屏并随首页位移轻微缩小，露出顶部的圆角层次）
+                HistoryPageView(text: store.previousText) {
+                    dismissHistory()
+                }
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 16 * pullProgress,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 16 * pullProgress,
+                        style: .continuous
                     )
-                } else {
-                    EditorView(
-                        store: store,
-                        onBigBang: { selection in openBigBang(selection) },
-                        onSaveToFolder: { beginExport() },
-                        onCopyAll: { store.copyToPasteboard(store.text) }
-                    )
-                    .ignoresSafeArea(.container, edges: [.top, .bottom])
-                    // 历史页顶入时，首页向上让位
-                    .transition(
-                        reduceMotion
-                            ? AnyTransition.opacity
-                            : AnyTransition.move(edge: .top)
-                                .combined(with: .opacity)
-                                .combined(with: .scale(scale: 0.94, anchor: .top))
-                    )
+                )
+                .scaleEffect(reduceMotion ? 1 : historyScale, anchor: .top)
+                .opacity(store.isShowingHistory || pullProgress > 0.001 ? 1 : 0)
+                // 下拉预览期间只给看，不抢首页的滚动手势；落到历史页后才接管触摸
+                .allowsHitTesting(store.isShowingHistory)
 
-                    if store.text.isEmpty {
+                // 上层：当前页。往下拉时整页下移，露出历史页；放到历史页时继续往下移出屏幕。
+                EditorView(
+                    store: store,
+                    onBigBang: { selection in openBigBang(selection) },
+                    onSaveToFolder: { beginExport() },
+                    onCopyAll: { store.copyToPasteboard(store.text) },
+                    onPullChange: { offset in
+                        // 只跟踪「首页在上层」时的下拉位移；已经落到历史页后不再跟手
+                        if !store.isShowingHistory {
+                            pullOffset = min(max(offset, 0), homeTravel)
+                        }
+                    },
+                    onPullEnd: { offset, velocity in
+                        settlePull(offset: offset, velocity: velocity)
+                    }
+                )
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .overlay(alignment: .topLeading) {
+                    if store.text.isEmpty && !store.isShowingHistory {
                         Text("粘贴进来，或者直接开始写")
                             .font(.system(size: EditorStyle.fontSize))
                             .foregroundStyle(Color(.tertiaryLabel))
@@ -71,6 +106,19 @@ struct RootView: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .background(Color(.systemBackground))
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 16 * (1 - pullProgress),
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 16 * (1 - pullProgress),
+                        style: .continuous
+                    )
+                )
+                .offset(y: reduceMotion ? 0 : homeOffset)
+                .shadow(color: .black.opacity(0.18 * (1 - pullProgress)), radius: 16 * (1 - pullProgress), y: 2)
+                .allowsHitTesting(!store.isShowingHistory)
             }
             .animation(pageAnimation, value: store.isShowingHistory)
         }
@@ -181,12 +229,35 @@ struct RootView: View {
         }
     }
 
-    /// 从历史页返回首页的唯一入口（上拉松手 / 轻点）：震一下 + 弹簧转场一并触发。
+    /// 从历史页返回首页的唯一入口（上拉松手 / 轻点）：震一下 + 弹簧回弹。
     /// 震动只在这里给一次，手势侧不再单独震，避免一次切换震两下。
     private func dismissHistory() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        withAnimation(pageAnimation) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : EditorStyle.pageSpring) {
             store.isShowingHistory = false
+            pullOffset = 0
+        }
+    }
+
+    /// 松手结算：拉过一半或带足够往下速度 → 落到历史页；否则弹回首页。
+    /// 跟系统「向下拉 sheet」一致：松手时按「进度 + 速度」做决定，而不是固定阈值。
+    private func settlePull(offset: CGFloat, velocity: CGFloat) {
+        let progress = min(max(offset / homeTravel, 0), 1)
+        let shouldOpen = progress >= 0.4 || velocity > 700
+        let animation: Animation = reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : EditorStyle.pageSpring
+
+        if shouldOpen {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            withAnimation(animation) {
+                pullOffset = -homeTravel
+                store.isShowingHistory = true
+            }
+        } else {
+            withAnimation(animation) {
+                pullOffset = 0
+            }
         }
     }
 

@@ -122,6 +122,10 @@ struct EditorView: UIViewRepresentable {
     let onBigBang: (String) -> Void
     let onSaveToFolder: () -> Void
     let onCopyAll: () -> Void
+    /// 交互式下拉：首页可被拉下的位移（0（首页）~ 屏幕高度（历史页））
+    let onPullChange: (CGFloat) -> Void
+    /// 松手结算：位移 + 速度（pt/s，向下为正）
+    let onPullEnd: (CGFloat, CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -211,11 +215,10 @@ struct EditorView: UIViewRepresentable {
         var lastKnownText: String = ""
         /// 本次下拉是否已由手势那侧给过 rigid 震动（RootView 据此去重，避免一次切换震两下）
         var didFireHistoryHaptic = false
-        /// 拉出历史的阻力阈值与半程触感临界点
-        // UIScrollView 橡皮筋会压缩位移，90/45pt contentOffset 约等于手指拉 2.9/1.3cm
-        private let pullThreshold: CGFloat = 90
-        private let armThreshold: CGFloat = 45
-        private var didArmHistoryFeedback = false
+        /// 交互式下拉：首页被拉下时把位移实时报给外层（下面历史页跟着露出来）
+        private var pullStartOverscroll: CGFloat?
+        /// 拉到一半时的轻震（提示可以松手落到历史页）
+        private var didArmPullFeedback = false
         private let lightFeedback = UIImpactFeedbackGenerator(style: .light)
         /// HIG：rigid 是「刚性元素卡入位」的干脆碰撞，比 medium 更利落、又不过重
         private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
@@ -240,34 +243,50 @@ struct EditorView: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            didArmHistoryFeedback = false
-            didFireHistoryHaptic = false
+            guard !parent.store.isShowingHistory, !parent.store.previousText.isEmpty else { return }
+            pullStartOverscroll = nil
+            didArmPullFeedback = false
             rigidFeedback.prepare()
         }
 
-        /// 拉过半程给一次轻震，形成「有阻力、再使劲一点」的临界提示。
+        /// 交互式下拉：首页被往下拉时，把「要露出的高度」实时报给外层，
+        /// 下面的历史页跟着被露出来（实时预览）；拉过一半给一次轻震。
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             let store = parent.store
             guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
-            guard !didArmHistoryFeedback, overscroll(in: scrollView) >= armThreshold else { return }
-            didArmHistoryFeedback = true
-            haptic(.light)
+
+            let over = overscroll(in: scrollView)
+            if pullStartOverscroll == nil, over > 0 { pullStartOverscroll = over }
+
+            // 橡皮筋会压缩位移：按「当前过冲 - 起始过冲」放大 3 倍换算成手指位移，
+            // 这样拉一段就能看到历史页，而不是拉到手指发酸才露出一点。
+            let base = pullStartOverscroll ?? 0
+            let pull = max(0, over - base) * 3
+            parent.onPullChange(pull)
+
+            if !didArmPullFeedback, pull >= (UIScreen.main.bounds.height * 0.2) {
+                didArmPullFeedback = true
+                haptic(.light)
+            }
         }
 
-        /// 到顶后继续使劲下拉，拉出唯一一条历史页；干脆的 rigid 触感 + 弹簧回弹。
+        /// 松手结算：把「位移 + 速度」交给外层决定落历史页还是弹回。
+        /// 速度用 scrollView 的 pan 手势速度（向下为正），与系统 sheet 的 dismiss 判定一致。
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             let store = parent.store
             guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
-            guard overscroll(in: scrollView) >= pullThreshold else {
-                didArmHistoryFeedback = false
-                return
-            }
-            didArmHistoryFeedback = false
-            haptic(.rigid)
-            didFireHistoryHaptic = true
-            withAnimation(EditorStyle.pageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
-                store.isShowingHistory = true
-            }
+
+            let over = overscroll(in: scrollView)
+            let base = pullStartOverscroll ?? 0
+            let pull = max(0, over - base) * 3
+            let velocity = scrollView.panGestureRecognizer.velocity(in: scrollView).y
+
+            pullStartOverscroll = nil
+            didArmPullFeedback = false
+
+            // 松手后总是要「结算」：拉得不够就弹回首页（外层动画走弹簧），
+            // 拉够了就吸附到历史页。橡皮筋回弹不会走 didEndDecelerating，所以在这里一次决断。
+            parent.onPullEnd(pull, velocity)
         }
 
         // MARK: - 键盘上方工具栏（三个胶囊，与系统键盘同款材质）
