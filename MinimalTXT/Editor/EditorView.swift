@@ -18,46 +18,6 @@ enum EditorStyle {
     static func pageAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.15) : pageSpring
     }
-
-    /// 下拉拉出历史页的转场：从下方顶入，与手势方向一致；减弱动态效果时淡入淡出
-    static func pageTransition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity),
-            removal: .move(edge: .top).combined(with: .opacity)
-        )
-    }
-}
-
-/// Apple HIG《状态栏》：模糊状态栏底下的内容，保证时间与信号可读，
-/// 让滚动的文字从毛玻璃下朦胧滑过，而不是被硬切或与状态栏重叠。
-/// UIVisualEffectView 的 alpha 不能小于 1，故常驻、不调透明度。
-struct TopBlurBar: View {
-    var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                // SwiftUI 没有 frame(maxWidth:height:) 重载，必须用 min/max 成对参数或单独 frame(height:)
-                StatusBarBlurView()
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                    .frame(height: geo.safeAreaInsets.top)
-                Color.primary.opacity(0.06)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 0.5)
-            }
-            .allowsHitTesting(false)
-        }
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-    }
-}
-
-private struct StatusBarBlurView: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {}
 }
 
 struct EditorView: UIViewRepresentable {
@@ -84,8 +44,7 @@ struct EditorView: UIViewRepresentable {
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        // 顶部：UIKit 自动把安全区计入内容内边距，正文停在状态栏下方；
-        // 滚动穿过顶部时由 RootView 的 TopBlurBar 提供模糊过渡。
+        // 让 UIKit 把安全区计入内容内边距，正文首行落在状态栏下方
         textView.contentInsetAdjustmentBehavior = .always
 
         // 代码友好：关掉系统会“改掉你写的字”的那些开关
@@ -101,13 +60,19 @@ struct EditorView: UIViewRepresentable {
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true
 
-        // 任意位置长按：命中文字时交给系统原生长按（保留选字和拖拽手柄），
-        // 空白区域由本手势补位，用官方 UIEditMenuInteraction 唤出同一套菜单。
+        // 状态栏边缘：用 iOS 26 的系统滚动边缘效果（soft = 文字从状态栏下方柔和淡出），
+        // 不再自建任何遮罩。用户设备是 iOS 26，不需要为旧系统兜底。
+        if #available(iOS 26.0, *) {
+            textView.topEdgeEffect.style = .soft
+        }
+
+        // 任意位置长按：用系统原生 UIEditMenuInteraction 唤出自定义菜单，
+        // 且不要求先选中文字——长按屏幕即可出「大爆炸」「存到文件夹」，编辑项另在下一级。
         let longPress = UILongPressGestureRecognizer(
             target: context.coordinator,
             action: #selector(Coordinator.handleLongPress(_:))
         )
-        longPress.minimumPressDuration = 0.40
+        longPress.minimumPressDuration = 0.35
         longPress.cancelsTouchesInView = false
         longPress.delegate = context.coordinator
         textView.addGestureRecognizer(longPress)
@@ -213,7 +178,7 @@ struct EditorView: UIViewRepresentable {
             }
         }
 
-        // MARK: - 任意位置长按
+        // MARK: - 任意位置长按（不要求选中文字）
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
@@ -222,17 +187,25 @@ struct EditorView: UIViewRepresentable {
             true
         }
 
+        /// 让自定义长按优先于系统文本长按（系统那个只有命中文字才触发，还要求选字）。
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began, let textView = gesture.view as? UITextView else { return }
             let point = gesture.location(in: textView)
-            // 有字符可长按的区域交给系统原生处理，保留选字与拖拽手柄
-            if textView.characterRange(at: point) != nil { return }
-            // 空白区域：光标落到落点并唤出同一套自定义菜单
+
+            // 光标落到落点（不选字也能定位），长按屏幕即可呼出菜单
             if let position = textView.closestPosition(to: point),
                let range = textView.textRange(from: position, to: position) {
                 textView.selectedTextRange = range
             }
             textView.becomeFirstResponder()
+
             let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
             editMenuInteraction?.presentEditMenu(with: config)
         }
@@ -277,13 +250,21 @@ struct EditorView: UIViewRepresentable {
             return textView.text(in: range) ?? ""
         }
 
-        /// 一级菜单：拷贝 / 剪切 / 粘贴 / 全选 + 展开箭头；
-        /// 展开后仅有「大爆炸」「存到文件夹」，不重复基础编辑项。
-        /// 有意忽略 suggestedActions，移除简⇄繁 / 自动填充 / 查询 / 翻译 / 搜索网页 / 学习 / 共享。
+        /// 一级菜单：系统标准编辑项 + 「更多」子菜单（右侧带展开箭头 ›），展开后是「大爆炸」「存到文件夹」。
+        ///
+        /// 按 Apple 原生编辑器（备忘录、信息）的规矩：
+        /// - 文案用中文 iOS 编辑菜单的标准叫法（拷贝 / 剪切 / 粘贴 / 全选）；
+        /// - 动作按当前状态禁用（无选区不能拷贝/剪切/全选，剪贴板无文本不能粘贴），灰掉而不是点了没反应；
+        /// - 子菜单必须有非空标题，空标题会被当成内联分组，标题和 › 都不画（上一版就是这样变空的）；
+        /// - 有意忽略 suggestedActions，去掉简⇄繁 / 自动填充 / 查询 / 翻译 / 搜索网页 / 学习 / 共享。
         private func buildMenu(selected: String) -> UIMenu {
-            // 基础编辑走 UIResponderStandardEditActions 标准选择器，由响应链派发。
-            func standard(_ title: String, _ selector: String) -> UIAction {
-                UIAction(title: title) { [weak self] _ in
+            let textView = parent.store.textView
+            let hasSelection = !(textView?.selectedTextRange?.isEmpty ?? true)
+            let hasText = !(textView?.text ?? "").isEmpty
+            let canPaste = UIPasteboard.general.hasStrings
+
+            func standard(_ title: String, _ selector: String, enabled: Bool) -> UIAction {
+                UIAction(title: title, attributes: enabled ? [] : .disabled) { [weak self] _ in
                     guard let textView = self?.parent.store.textView else { return }
                     UIApplication.shared.sendAction(Selector(selector), to: nil, from: textView, for: nil)
                     if selector == "copy:" || selector == "cut:" {
@@ -291,11 +272,15 @@ struct EditorView: UIViewRepresentable {
                     }
                 }
             }
+
+            // 文案用中文「拷贝」（中文 iOS 系统编辑菜单里的标准叫法，不是「复制」）。
+            // 注意：不能用 String(localized: "Copy")——工程没有 Localizable.strings，
+            // 查不到词条就会直接显示英文；系统菜单的中文是 UIKit 自己的本地化，不对外发光键。
             let basic: [UIMenuElement] = [
-                standard("拷贝", "copy:"),
-                standard("剪切", "cut:"),
-                standard("粘贴", "paste:"),
-                standard("全选", "selectAll:")
+                standard("拷贝", "copy:", enabled: hasSelection),
+                standard("剪切", "cut:", enabled: hasSelection),
+                standard("粘贴", "paste:", enabled: canPaste),
+                standard("全选", "selectAll:", enabled: hasText)
             ]
             let bang = UIAction(title: "大爆炸", image: UIImage(systemName: "sparkles")) { [weak self] _ in
                 self?.parent.onBigBang(selected)
@@ -303,7 +288,10 @@ struct EditorView: UIViewRepresentable {
             let folder = UIAction(title: "存到文件夹", image: UIImage(systemName: "folder")) { [weak self] _ in
                 self?.parent.onSaveToFolder()
             }
-            let extras = UIMenu(title: "", children: [bang, folder])
+            let extras = UIMenu(
+                title: "更多",
+                children: [bang, folder]
+            )
             return UIMenu(children: basic + [extras])
         }
     }

@@ -1,0 +1,189 @@
+# 项目上下文与复盘准则（落纸 / MinimalTXT）
+
+> 本文件给「轮转后的新会话」当启动 prompt 用：先读这里，再动手。
+> 每次出现失误、踩坑、或得到用户纠正，都往本文件补一条，不要新建文件、不要另起一套。
+> 最后更新：2026-12-23
+
+---
+
+## 一、项目一句话
+
+「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、只留一条历史、无按钮无导航栏。
+GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
+当前版本 `2.2 (build 4)`，显示名 `落纸`。
+
+---
+
+## 二、用户已确认的真实需求（按优先级，别记错）
+
+1. **整页替换**：点进去直接读取剪贴板内容，自动替换整页；不追加、不加时间戳、不加任何装饰。最多保留一条历史，首页顶部使劲下拉拉出上一页单页历史。
+2. **菜单极简**：分享/选字菜单里的简⇄繁、学习、自动填充、查询、翻译、搜索网页、共享等系统项全部不要；只留拷贝/剪切/粘贴/全选 + 大爆炸 + 存到文件夹。展开子菜单里只有大爆炸和存到文件夹，不要重复基础编辑项。
+3. **手感**：历史页下拉要 Q 弹、有阻力、适中不弱的系统震动；历史页是整页替换，不是抽屉/浮层。
+4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
+5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
+6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
+
+> 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
+
+---
+
+## 三、项目结构与关键文件
+
+| 路径 | 作用 | 注意点 |
+|---|---|---|
+| `Config/Info.plist` | `CFBundleDisplayName=落纸`；`LSHandlerRank=Owner` 支持直接打开 .txt | 显示名改这里 |
+| `MinimalTXT/Core/Brand.swift` | `Brand.displayName = "落纸"` | 显示名集中定义 |
+| `MinimalTXT/Core/NoteStore.swift` | 当前页/历史页、剪贴板收录、落盘、迁移、快照 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
+| `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装、下拉手势、触感、长按菜单、`topEdgeEffect(.soft)` | 见第五节踩坑；**已无自建遮罩** |
+| `MinimalTXT/App/RootView.swift` | 当前页/历史页切换、转场、减弱动态效果、历史页 `HistoryPageView` | 见第五节踩坑 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸分词选词 sheet | 词块触控目标 ≥44pt、无障碍标签 |
+| `MinimalTXT/Core/FolderSaver.swift` | 文件夹授权 + bookmark | 失败要让用户重选，不静默丢数据 |
+| `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
+| `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
+| `README.md` | 产品说明与状态 | 版本号要同步 |
+| `docs/LESSONS.md`（本文件） | 复盘准则 + 项目上下文 | 持续追加 |
+
+---
+
+## 四、关键事实（别再搞错）
+
+- **版本**：`MARKETING_VERSION = 2.1`，`CURRENT_PROJECT_VERSION = 3`（两处 Debug/Release 都要改，`project.pbxproj` 里 grep 确认）。
+- **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。
+- **认证**：项目资产（网盘 `tdrive`）里找 `github_pat`（file `eQbGMiyGTrKJ`），下载到 600 权限临时文件，`GH_TOKEN="$(tr -d '\r\n' < 文件)"`，用完 `rm`。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
+- **产物交付**：下载到 `/workspace/`，报 run id、大小、SHA256，用 present_files 交付。
+- **本轮已知成功 run**：`51304362448`（v2.0，提交 `a3a84b2`）、`51310443308`（v2.1 修复后，提交 `0665305`，1m15s，产物 `17653121366`）。
+- **v2.2 版本**：`MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 4`。
+- **失败 run（已修复）**：`51309041830`（v2.1 初版，提交 `42fbe88`，Archive 失败：`extra argument 'height' in call`）。
+
+---
+
+## 五、复盘：我犯过的错与以后必须遵守的准则
+
+> 每条格式：**现象 / 根因 / 准则**。新教训直接往这里加。
+
+### 1. 只在「流转待办」上猜需求，没拿到对话原文就动手
+- **现象**：第一轮只看到待办摘要「读取剪贴板内容」，就交付了旧版 IPA，方向与用户真实三条要求相反。
+- **根因**：把间接摘要当成了原始需求；没主动索取/解析对话原文。
+- **准则**：需求来源必须是用户原文（或可核验的记录）；只有摘要时，先说明"我只能推断"，并明确请用户给原文；绝不把推断当结论。
+- **纠偏**：用户给分享链接 → 解析 `conversation-data.json` → 逐条还原三条要求 + 截图，才真正对齐。
+
+### 2. 用「静态语法解析通过」当成「能编译」
+- **现象**：`swiftc -parse` 全绿，但 Archive 报 `EditorView.swift:39:76 error: extra argument 'height' in call`，整个构建挂掉。
+- **根因**：`-parse` 只查语法不查类型/API；SwiftUI 重载签名错误只有真正 type-check 才暴露。我写了 SwiftUI 不存在的 `.frame(maxWidth: .infinity, height:)` 重载。
+- **准则**：
+  - SwiftUI `.frame` 没有 `maxWidth:`+`height:` 混合重载；只能 `(minWidth:idealWidth:maxWidth:minHeight:idealHeight:maxHeight:alignment:)`，或单独 `.frame(height:)` / `.frame(width:)`。
+  - 任何「新增/修改 API 调用」必须核对 Apple 文档签名或 SDK，不凭印象写重载。
+  - 本地无法编译时，把「未通过类型检查」如实写进风险，不要用 parse 通过代替编译通过。
+  - 用户最反感「一来就 Action 编译不过」——宁可少改、稳改。
+
+### 3. 用了不存在的 `UIAction.Identifier.copy/.cut/.select/.selectAll`
+- **现象**：初版菜单白名单写成 `Set<UIAction.Identifier> = [.copy, .cut, .paste, .select, .selectAll]`，必挂编译。
+- **根因**：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，其余不存在。
+- **准则**：不要假设系统枚举里有「看起来该有」的成员；先查文档列出真实 API 再写。需要标准编辑动作时，用 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 的选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）。
+
+### 4. 自建「拷贝/剪切」后没有同步 `changeCount`，导致自收录
+- **现象**：菜单拷贝后下次进前台，刚复制的内容被当成新剪贴板，整页替换。
+- **根因**：系统菜单写剪贴板会改 `changeCount`，而 `lastChangeCount` 没同步。
+- **准则**：任何「自己写剪贴板」的路径（`copyToPasteboard`、菜单拷贝/剪切、大爆炸复制）之后都要同步 `lastChangeCount`；读剪贴板只有 `active`/`onAppear` 两个入口，避免重复触发。
+
+### 5. 注释里写了错误的系统行为假设
+- **现象**：代码注释写「滚动时从系统自带的模糊边缘滑过——我们不额外画遮罩」，但纯 `UITextView` 不会自动生成顶部模糊，结果文字被状态栏硬切一半/与时间重叠。
+- **根因**：没验证就写了个"系统会自动帮我"的假设。
+- **准则**：不要依赖未经验证的系统隐式行为；不成立就自己补——但 iOS 26 有系统级方案 `UIScrollEdgeEffect` 时就用系统的，别再自建毛玻璃（见第 12 条）。
+- **官方依据**：Apple HIG《状态栏》要求模糊状态栏底下内容；`UIVisualEffectView` 的 alpha 不能 < 1（否则模糊失效）。
+
+### 6. 历史页顶部空白重复叠加、手势与滚动冲突、转场方向反了
+- **现象**：顶格空白约 122pt；长文一滚就跳回首页；下拉出历史的动画方向与手势相反。
+- **根因**：`ScrollView` 已自带安全区，又 `.padding(.top, insetTop + 54)` 重复加了 54pt；`simultaneousGesture` 对任何 `translation.height < -50` 都触发返回；`.move(edge: .top)` 与下拉方向相反。
+- **准则**：
+  - 安全区只算一次，不重复加。
+  - 返回手势只在「已滚到顶 + 向下拉」触发（用 `PreferenceKey` 读内容顶部位置判到顶），长文滚动阅读绝不误触。
+  - 转场方向必须与手势一致（下拉出 → 从下方顶入）。
+
+### 7. 触感用 `.medium` 不够干脆，且生成器可能首次延迟
+- **现象**：震动弱、不干脆；临时创建生成器 `prepare()` 后即释放。
+- **根因**：`.medium` 是中等质量碰撞偏软；一次性生成器预热无效。
+- **准则**：
+  - 想要"干脆但不过强"用 `.rigid`（刚性、少量压缩，iOS 13+）。
+  - 生成器复用实例并 `prepare()` 预热，在 `scrollViewWillBeginDragging` 里预热。
+  - 半程提示每次拖拽只触发一次（`didArmHistoryFeedback`），未达阈值松手复位。
+  - 官方依据：HIG《提供触感反馈》——impact 是"视图卡入到位"的物理隐喻，按质量选样式，勿过度使用。
+
+### 8. 改代码没同步文档/版本/显示名
+- **现象**：多次需要补 `README.md`、`docs/ARCHITECTURE.md`、`MARKETING_VERSION`、`CFBundleDisplayName`。
+- **准则**：每次改动结束前做收尾清单：代码 → 语法/类型自检 → 文档同步 → 版本/显示名（用户要求时）→ 敏感扫描 → 再提交。提交信息中文带 `fix:` / `feat:` / `docs:` 前缀。
+
+### 9. 敏感信息扫描误报（把代码标识符当凭据）
+- **现象**：`git diff | grep token` 命中 `scrollToken`、`Tokenizer` 等。
+- **准则**：只按真实凭据形态匹配（`github_pat_`、`ghp_`、私钥头等）；不因为命中 `token` 字样就惊慌；PAT 只在内存变量里用、用完删临时文件。
+
+### 10. 流程纪律（反复用到的硬规则）
+- 失败才拉日志，且只拉失败步骤最后 100～150 行；定位后修一次再重推，不盲目重试。
+- 触发后只登记一次（run id + 时间），告诉用户"已推送、run id、预计时长、完成后主动回报"，**后台 `gh run watch --interval 10 --exit-status` 等，不前台 sleep、不反复轮询**。
+- 成功只做最小校验：产物大小、关键标识/版本、主程序与 dict.txt 完整，三项足够。
+- 未签名产物需用户自行签名，必须写在风险里。
+- 真机无法验证的手感/震动/菜单形态，要明确标注"沙箱无法真机验证，需真机确认"，不能把推测说成结论。
+
+---
+
+### 11. 用 iOS 27 才有的 SwiftUI 新协议（`WritableDocument`）——部署目标 17.0，必挂
+- **现象**：为了做「存到文件夹」写了 `struct ExportDocument: WritableDocument` + `FileWrapperDocumentWriter`，看似对。
+- **根因**：`WritableDocument` / `FileWrapperDocumentWriter` 是 **iOS 27.0+** 的协议（Apple 文档明确标注 iOS 27 Beta），`@available` 没有包住类型声明本身，iOS 17 部署目标的 SDK 直接报「cannot find type」。
+- **准则**：引入任何 SwiftUI 协议/类型前先查**最低可用版本**，与 `IPHONEOS_DEPLOYMENT_TARGET` 对齐；iOS 17 用 `FileDocument`（iOS 14+）或 `ReferenceFileDocument` + 旧 `fileExporter(document:contentType:defaultFilename:onCompletion:)`。
+- **正确写法**：`struct ExportDocument: FileDocument { static var readableContentTypes; static var writableContentTypes; init(configuration: ReadConfiguration) throws; func fileWrapper(configuration:) throws -> FileWrapper }`。
+- **API 查证**：Apple 文档「WritableDocument」「FileDocument」「fileExporter(...)」「UIScrollEdgeEffect」逐个核对版本号，别凭手感。
+
+### 12. 自建毛玻璃盖在正文上 ⇒ 「文字滑到一半就消失」
+- **现象**：v2.1 的 `TopBlurBar`（`UIVisualEffectView(.systemUltraThinMaterial)` 常驻覆盖状态栏区域）导致正文上滑时整块文字变模糊/消失，用户两次反馈「有遮罩、滑不到状态栏」。
+- **根因**：毛玻璃是**压在文字上面**的一层不透明材质，文字不是在它下面滑过，而是被它吃掉；`UIVisualEffectView` 的 alpha 也不能 < 1（否则模糊失效）。并且 `TopBlurBar` 用 `GeometryReader` 取 `safeAreaInsets.top` 的高度，在非安全区坐标系里可能取到 0 或异常值。
+- **准则**：**明确禁止**再叠任何自建遮罩——用系统 `UIScrollEdgeEffect`（`textView.topEdgeEffect.style = .soft`，iOS 26.0+）才是 HIG 说的「滚动边缘效果」。
+- **用户设备是 iOS 26**，可以直接用 iOS 26 的 API，不必为了「兼容 15~25」写降级分支；`if #available(iOS 26.0, *)` 只为编译安全保留，旧系统路径留空即可。
+
+### 13. `UIMenu(title: "", children:)` 空标题 → 展开项变成空项、箭头消失
+- **现象**：二级菜单的展开箭头不见了，点开是一个空白的项。
+- **根因**：空标题的 `UIMenu` 会被系统当作「内联分组（inline group）」渲染，不画标题也不画 ›；必须给非空 `title` 才会渲染为可展开子菜单。
+- **准则**：嵌套子菜单必须 `UIMenu(title: "更多", ...)`；同时核对 `UIMenu(title:image:identifier:options:children:)` 这个签名（iOS 14+）。
+- **教训**：菜单外观问题不能靠「逻辑上应该没问题」推断，要对照 `UIMenu` 的渲染规则。
+
+### 14. 长按不选字呼不出菜单：`characterRange(at:) != nil` 直接 return 把事件交回系统
+- **现象**：只有在空白区域长按才出菜单，按住文字必须先选字。
+- **根因**：`handleLongPress` 里判断「点中有文字」就 `return`，交给系统长按（系统长按要求选字、且菜单不是我们的）。
+- **准则**：自定义 `UILongPressGestureRecognizer` 的 `handleLongPress` 不该有任何「交回系统」的分支；落光标（`closestPosition` + 非空 range）后直接 `editMenuInteraction.presentEditMenu(with:)`；`shouldBeRequiredToFailBy` 返回 `false` 让自定义手势优先于系统长按（`UIGestureRecognizerDelegate`）。
+
+### 15. 历史页返回手势用 SwiftUI `DragGesture` 猜方向 ⇒ 方向错、长文误触
+- **现象**：从历史页往下滑无法回首页（只能继续往下滑），过渡动画也看不到。
+- **根因**：`simultaneousGesture(DragGesture)` 的 `translation.height` 是整个手势的位移，与「是否已滚到顶」无关；长文一滚就误触；用 `restTop` 基准 + 阈值判断也依然不可靠（SwiftUI 的 ScrollView 不暴露 contentOffset）。
+- **准则**：需要「过冲量」判定（pull-to-dismiss / pull-to-refresh）时**用 `UIScrollView`（UITextView 即 UIScrollView）**：`overscroll = -adjustedContentInset.top - contentOffset.y`，配合 `scrollViewDidScroll` 与 `scrollViewDidEndDragging` 拿「已到顶 + 继续下拉」与「松手时刻」；不要用 SwiftUI `DragGesture` 的 `translation` 猜。
+- **附带**：转场动画必须绑在**容器**上（`Group { ... }.animation(_, value:)` / `.transition` + withAnimation），只写 `.transition` 不写驱动动画基本看不见。
+
+### 16. 「选一次目录后静默写入」的文件夹书签方案在真机闪退
+- **现象**：点「存入文件夹」直接闪退。
+- **根因**：`fileImporter(.folder)` + `bookmarkData(options: .minimalBookmark)` + `URL(resolvingBookmarkData:)` 在 iOS 上的 security-scoped 语义脆弱（不先 `startAccessingSecurityScopedResource` 就建 bookmark、`.minimalBookmark` 只能生效一次、解析后 `startAccessing` 返回 false 等）；`FolderSaver.write` 的 stale 处理与 `FileManager` 目录访问也有陷阱。
+- **准则**：不要自己造「记住文件夹、静默写入」的机制；直接用系统 `fileExporter` + `FileDocument`，让用户每次明确选择保存位置。真机闪退优先怀疑越权访问与 security-scoped bookmark 的误用。
+
+### 17. 写系统级 UI 前，先问「苹果原生 App 会怎么做」
+- **背景**：用户明确要求「假装这个软件是苹果的原生软件」——苹果会考虑到的都要考虑到。
+- **准则**：改任何交互前先对照原生 App（备忘录、信息、文件）在同一场景下的行为：
+  - 无选区时「拷贝 / 剪切」是灰的，剪贴板没字时「粘贴」是灰的，空文档「全选」是灰的（`UIAction.attributes: .disabled`），不是「点了没反应」；
+  - 状态栏边缘走系统滚动边缘效果 `UIScrollEdgeEffect(.soft)`，不自己画遮罩；
+  - 保存文件走系统文件选择器 `fileExporter`，给 `fileDialogDefaultDirectory` 一个落点，`onCancellation` 静默（取消不是错误）；
+  - 应用要能被文件 App 看到，得加 `UIFileSharingEnabled`（配合 `LSSupportsOpeningDocumentsInPlace`）；
+  - 系统本地化的词（拷贝/剪切/粘贴/全选）不要用 `String(localized: "Copy")` 去查——没有 `Localizable.strings` 就查不到，会直接显示英文。
+- **用户设备是 iOS 26**：可以直接用 iOS 26 的 API，不要为「兼容 15~25」写降级分支。
+
+## 六、新的提问给轮转后的自己
+
+1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。
+2. 需求不明确 → 先找原文（对话分享链接可解析 `conversation-data.json`），拿不到就明说只基于摘要推断。
+3. 改 SwiftUI/UIKit API 前，先核对官方签名/可用版本。
+4. 用户的"三条真实要求"是判断对错的最高标准，别被旧摘要带偏。
+5. 出错时：拉日志 → 定位根因 → 修一次 → 重推 → 把教训写回本文件。
+
+---
+
+## 七、待补充（轮转时如有新增就继续加）
+
+- [ ] 真机确认：状态栏模糊观感、长按二级菜单、历史页返回手势、rigid 触感强度
+- [ ] 是否做代码显示（等宽/高亮，用户曾问「代码显示有没有处理过」）
+- [ ] 动态类型是否要放开（当前固定 17pt，已列为有意取舍）
+- [ ] Share Extension / 单测 target（M1）

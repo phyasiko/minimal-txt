@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版）
+# 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.1（build 3）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.2（build 4）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -8,11 +8,11 @@
 MinimalTXTApp
  ├─ AppDelegate ── ImportInbox ─────┐（文件 App / 分享 → URL）
  └─ RootView ───────────────────────┤
-     ├─ TopBlurBar（UIVisualEffectView，状态栏滚动边缘模糊）
+     ├─（无自建遮罩）状态栏边缘走系统 UIScrollEdgeEffect(.soft)
      ├─ 当前页 EditorView (UIViewRepresentable)
      │    └─ Coordinator : UITextViewDelegate / UIGestureRecognizerDelegate /
      │       UIEditMenuInteractionDelegate（顶部下拉 → 历史页；任意位置长按 → 二级菜单）
-     ├─ 历史页 HistoryPageView（只读，仅一条；到顶下拉返回）
+     ├─ 历史页 HistoryPageView / HistoryScrollView（只读，仅一条；UITextView 过冲量判定到顶下拉返回）
      ├─ BigBangSheet ── FlowLayout / BigBang / JiebaTokenizer
      ├─ ToastView
      └─ NoteStore（@Published text / previousText / isShowingHistory / toast / scrollTopToken / scrollBottomToken）
@@ -70,14 +70,15 @@ MinimalTXTApp
 
 > 不用 `UIAction.Identifier.copy` 等常量：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，直接引用会在编译期报错。
 
-## 6. 文件夹授权（为什么要 bookmark）
+## 6. 保存文件（系统 `fileExporter`，不是文件夹书签）
 
-- iOS 沙盒外目录必须由用户通过系统选择器授权一次；
-- `fileImporter(.folder)` 拿到的 URL 是 security-scoped，`adopt()` 里
-  `startAccessingSecurityScopedResource()` 后用 `.minimalBookmark` 存进 UserDefaults；
-- 之后 `write()`：解析 bookmark → `startAccessing` → `便签.txt` 原子写 → `stopAccessing`；
-- `bookmarkDataIsStale` 为真时顺带刷新；
-- 解析失败或文件被删，返回 `false`，RootView 重新弹选择器。不会静默丢数据。
+> v2.2 起废弃「选一次目录、之后静默写入」的 `FolderSaver` 模式：真机上点「存入文件夹」直接闪退。
+
+- 菜单项改调 SwiftUI 原生 `fileExporter(isPresented:document:contentTypes:defaultFilename:onCompletion:onCancellation:)`；
+- 文稿类型 `ExportDocument: FileDocument`（**不是** `WritableDocument`——那是 iOS 27 才有的协议，本工程部署目标 17.0，用了 Archive 必挂）；
+- `contentTypes: [.utf8PlainText]`，默认文件名 `落纸.txt`，用户可选任意位置（含「我的 iPhone」与 iCloud 云盘）；
+- 成功 toast「已保存到『文件名』」，失败 toast「保存失败」，取消走 `onCancellation` 静默（HIG：取消不是错误）；
+- `FolderSaver.swift` 仍留在工程里但已无 UI 调用（`NoteStore.flush()` 里那行 `mirrorIfPossible` 是 no-op，`hasFolder` 永远 false），属无害遗留，后续可删。
 
 ## 7. 分词（大爆炸）
 
@@ -109,13 +110,13 @@ MinimalTXTApp
 
 | 触点 | 官方依据 | 本 App 处理 | 状态 |
 |---|---|---|---|
-| 状态栏可读性 | HIG《状态栏》：模糊状态栏底下的内容，优先使用滚动边缘效果 | `TopBlurBar`（`UIVisualEffectView` + `.systemUltraThinMaterial` 常驻、不设 alpha < 1） | 已修（v2.1） |
-| 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑，二级仅大爆炸与存到文件夹 | 已修（v2.1） |
-| 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | `UILongPressGestureRecognizer` 补位空白区域，有字处交给系统保留选字 | 已修（v2.1） |
+| 状态栏可读性 | HIG《状态栏》 + iOS 26 `UIScrollEdgeEffect`（系统滚动边缘效果） | `textView.topEdgeEffect.style = .soft`，文字从状态栏下方柔和淡出；**不叠任何自建遮罩**（设备是 iOS 26，不为旧系统兜底） | 已修（v2.2） |
+| 编辑菜单层级 | `UITextInput.editMenu` / `UIEditMenuInteractionDelegate` 嵌套子菜单 | 一级四项基础编辑 + 「更多」（**带标题**才渲染出 › 箭头，空标题会变成空项）；二级仅大爆炸与存到文件夹 | 已修（v2.2） |
+| 任意位置长按 | `UIEditMenuInteraction.presentEditMenu(with:)` | `UILongPressGestureRecognizer`（0.35s）落光标后直接 `presentEditMenu`，**不要求先选中文字**；`shouldBeRequiredToFailBy` 返回 false 压过系统长按 | 已修（v2.2） |
 | 标准编辑动作 | `UIResponderStandardEditActions` | `sendAction` 派发 `copy:` / `cut:` / `paste:` / `selectAll:` | 合格 |
 | 触感反馈 | HIG《提供触感反馈》：impact 对应「卡入到位」，按质量选样式 | 半程 `.light`，拉出/返回 `.rigid`（刚性干脆、不过重），复用实例并 `prepare()` | 已修（v2.1） |
 | 交互手势收尾 | SwiftUI `Animation.interactiveSpring` | `response 0.32 / dampingFraction 0.72 / blendDuration 0.20` | 合格 |
-| 转场方向 | HIG Motion：转场应与手势方向一致 | `.asymmetric`：从下方顶入、向顶部移出，配轻微透明度 | 已修（v2.1） |
+| 转场方向 | HIG Motion：转场应与手势方向一致 | 历史页 `.move(edge: .bottom)` 从下方顶入、首页 `.move(edge: .top)` 向上让位；动画绑在 `Group` 容器 `.animation(_, value:)` 上，否则看不见 | 已修（v2.2） |
 | 减弱动态效果 | Apple Reduce Motion：以 dissolve 替代 slide/zoom | 页面转场、Toast、BigBang 按钮统一走 opacity / nil；触感保留 | 已补齐（v2.1） |
 | 触控目标 | HIG：可点区域不小于 44×44pt | 大爆炸词块 `.frame(minHeight: 44)` | 已修（v2.1） |
 | VoiceOver | HIG 无障碍标签与特征 | 词块加 `.accessibilityElement/AddTraits(.isButton)/Label/Value` | 已补（v2.1） |
@@ -123,7 +124,8 @@ MinimalTXTApp
 | 深色模式与材质 | HIG Color / Materials | 语义色 `.label` / `.systemBackground` / `.secondarySystemFill`、`.ultraThinMaterial`，明暗两套图标 | 合格 |
 | 启动画面 | HIG Launch Screen | `UILaunchScreen` + `LaunchPaper` 颜色 | 合格 |
 | 模态呈现 | HIG Sheets | `.presentationDetents([.medium, .large])`、拖拽指示、材质背景 | 合格 |
-| 文件与沙盒授权 | security-scoped bookmark | `fileImporter(.folder)` + `.minimalBookmark` + start/stopAccessing | 合格 |
+| 保存文件 | SwiftUI `fileExporter` + `FileDocument`（iOS 14+） | 菜单「存到文件夹」改为系统文件选择器，`contentTypes: [.utf8PlainText]`、默认名 `落纸.txt`、默认目录 Documents（`fileDialogDefaultDirectory`，iOS 17+）；`onCancellation` 静默（取消不当错误）；`UIFileSharingEnabled` 打开，文件 App 可看到 Documents | 已修（v2.2，修复闪退） |
+| 编辑菜单可用性 | 原生编辑器（备忘录/信息）行为：动作按状态灰掉 | 无选区时「拷贝/剪切」禁用、剪贴板无文本时「粘贴」禁用、空文档时「全选」禁用（`UIAction.attributes: .disabled`） | 已补（v2.2） |
 | 隐私与剪贴板 | iOS 16+ 粘贴权限、最小必要读取 | 仅 `.active` / `onAppear` 读 `UIPasteboard.general`，同步 `changeCount` 防自收 | 合格 |
 | 后台生命周期 | App Lifecycle | `.inactive` 提交输入法组合态，`.background` 立即原子写 + 文件夹镜像 | 合格 |
 | 动态类型 Dynamic Type | HIG Typography | 正文固定 17pt，属产品有意取舍：保持原文排版一致、代码不因字号变化折行失控；辅助文案同样固定字号 | 已知取舍 |

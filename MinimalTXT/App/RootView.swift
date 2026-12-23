@@ -12,46 +12,51 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var inbox = ImportInbox.shared
-    @ObservedObject private var folderSaver = FolderSaver.shared
 
     @State private var bangPayload: BangPayload?
-    @State private var showFolderPicker = false
+    @State private var isExporting: Bool = false
+    @State private var exportContent: ExportDocument?
+
+    /// 页面转场动画（与「下拉拉出历史」同一套交互式弹簧，进出对称、看得见）。
+    private var pageAnimation: Animation {
+        EditorStyle.pageAnimation(reduceMotion: reduceMotion)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color(.systemBackground)
                 .ignoresSafeArea()
 
-            if store.isShowingHistory {
-                HistoryPageView(text: store.previousText) {
-                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                    withAnimation(EditorStyle.pageAnimation(reduceMotion: reduceMotion)) {
+            Group {
+                if store.isShowingHistory {
+                    HistoryPageView(text: store.previousText) {
                         store.isShowingHistory = false
                     }
-                }
-                .transition(EditorStyle.pageTransition(reduceMotion: reduceMotion))
-            } else {
-                EditorView(
-                    store: store,
-                    onBigBang: { selection in openBigBang(selection) },
-                    onSaveToFolder: { saveToFolder() }
-                )
-                .transition(EditorStyle.pageTransition(reduceMotion: reduceMotion))
+                    // 从下方顶入（与「往下拉出历史」的手势方向一致，HIG Motion 要求转场方向匹配手势）
+                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom))
+                } else {
+                    EditorView(
+                        store: store,
+                        onBigBang: { selection in openBigBang(selection) },
+                        onSaveToFolder: { beginExport() }
+                    )
+                    // 状态栏边缘由 iOS 26 系统 UIScrollEdgeEffect（EditorView 里 textView.topEdgeEffect.style = .soft）负责，
+                    // 这里不再叠任何自建遮罩——上一版就是那层遮罩把正文盖掉了。
+                    // 历史页顶入时，首页向上让位
+                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top))
 
-                if store.text.isEmpty {
-                    Text("粘贴进来，或者直接开始写")
-                        .font(.system(size: EditorStyle.fontSize))
-                        .foregroundStyle(Color(.tertiaryLabel))
-                        .padding(.leading, EditorStyle.insetLeft)
-                        .padding(.top, EditorStyle.insetTop + safeTopPadding)
-                        .allowsHitTesting(false)
+                    if store.text.isEmpty {
+                        Text("粘贴进来，或者直接开始写")
+                            .font(.system(size: EditorStyle.fontSize))
+                            .foregroundStyle(Color(.tertiaryLabel))
+                            .padding(.leading, EditorStyle.insetLeft)
+                            .padding(.top, EditorStyle.insetTop + safeTopPadding)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-
-            // 状态栏模糊层：滚动文字从毛玻璃下滑过，不与时间重叠、不被硬切。
-            TopBlurBar()
+            .animation(pageAnimation, value: store.isShowingHistory)
         }
-        .animation(EditorStyle.pageAnimation(reduceMotion: reduceMotion), value: store.isShowingHistory)
         .overlay(alignment: .bottom) {
             if let toast = store.toast {
                 ToastView(message: toast.message)
@@ -63,6 +68,7 @@ struct RootView: View {
                     )
             }
         }
+        .animation(reduceMotion ? Animation.easeInOut(duration: 0.20) : .easeOut(duration: 0.22), value: store.toast)
         .sheet(item: $bangPayload) { payload in
             BigBangSheet(payload: payload) { action in
                 handleBangAction(action)
@@ -71,12 +77,26 @@ struct RootView: View {
             .presentationDragIndicator(.visible)
             .presentationBackground(.ultraThinMaterial)
         }
-        .fileImporter(
-            isPresented: $showFolderPicker,
-            allowedContentTypes: [.folder]
+        .fileExporter(
+            isPresented: $isExporting,
+            document: exportContent,
+            contentTypes: [.utf8PlainText],
+            defaultFilename: "落纸.txt"
         ) { result in
-            handleFolderResult(result)
+            switch result {
+            case .success(let url):
+                store.showToast("已保存到「\(url.lastPathComponent)」")
+            case .failure:
+                store.showToast("保存失败")
+            }
+            exportContent = nil
+        } onCancellation: {
+            // 用户取消：静默，不弹提示（HIG：取消不应被视为错误）
+            exportContent = nil
         }
+        // 默认打开本 App 的「文稿」目录（即沙盒 Documents，用户可在文件 App 里看到），
+        // 再自己往上选文件夹；iOS 17+ 才有这个修饰符，正好对上部署目标。
+        .fileDialogDefaultDirectory(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -118,81 +138,131 @@ struct RootView: View {
         }
     }
 
-    // MARK: - 存到文件夹
+    // MARK: - 保存到文件（系统原生 fileExporter）
 
-    private func saveToFolder() {
-        if folderSaver.write(store.text) {
-            store.showToast("已保存到「\(folderSaver.folderName ?? "文件夹")」")
-        } else {
-            // 没授权过、或授权失效：走系统选择器选一次
-            showFolderPicker = true
-        }
-    }
-
-    private func handleFolderResult(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
-        guard folderSaver.adopt(url) else { return }
-        _ = folderSaver.write(store.text)
-        store.showToast("已保存到「\(folderSaver.folderName ?? url.lastPathComponent)」")
+    private func beginExport() {
+        exportContent = ExportDocument(text: store.text)
+        isExporting = true
     }
 }
 
-private struct HistoryTopKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+/// 供 `fileExporter` 导出的内存文稿：把当前页原文写入 .txt。
+///
+/// 用 `FileDocument`（iOS 14+）而不是 iOS 27 才有的 `WritableDocument`：
+/// 工程部署目标仍是 iOS 17.0（SDK 里没有 iOS 27 的协议），用了会在 Archive 直接失败。
+/// 想要 iOS 26 的 FileDocument 新写法也可以，但不必为此抬高部署目标。
+struct ExportDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.utf8PlainText]
+    static let writableContentTypes: [UTType] = [.utf8PlainText]
+
+    let text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        let data = configuration.file.regularFileContents ?? Data()
+        self.text = String(decoding: data, as: UTF8.self)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 
-/// 历史页：只读、仅一条历史内容；仅在「已滚到顶后继续下拉」时返回当前页，
-/// 长文上下滚动阅读不会误触返回。
+// MARK: - 历史页
+
+/// 历史页：只读、仅一条历史内容。
+/// 返回方式与「首页下拉拉出历史」对称：滚到顶部后继续下拉（过冲）超过阈值即返回当前页。
+/// 用 UIScrollView 承载（而非 SwiftUI ScrollView + DragGesture），因为过冲量
+/// （`contentOffset.y + adjustedContentInset.top` 的负值）只有 UIScrollView 能精确给出；
+/// 上一版用 SwiftUI DragGesture 猜 translation，方向判错、长文误触、松手时机也不准。
 private struct HistoryPageView: View {
     let text: String
     let onDismiss: () -> Void
 
-    @State private var baseTop: CGFloat?
-    @State private var isAtTop = true
-
     var body: some View {
-        ScrollView {
-            GeometryReader { proxy in
-                Color.clear
-                    .preference(
-                        key: HistoryTopKey.self,
-                        value: proxy.frame(in: .named("HistoryScroll")).minY
-                    )
-            }
-            .frame(height: 0)
+        HistoryScrollView(text: text, onDismiss: onDismiss)
+            .background(Color(.systemBackground))
+    }
+}
 
-            Text(text)
-                .font(.system(size: EditorStyle.fontSize))
-                .foregroundStyle(Color(.label))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, EditorStyle.insetLeft)
-                .padding(.trailing, EditorStyle.insetRight)
-                // 只留正文内边距；安全区由 ScrollView 自身提供，不再重复加 54pt
-                .padding(.top, EditorStyle.insetTop)
-                .padding(.bottom, EditorStyle.insetBottom)
-                .textSelection(.disabled)
+private struct HistoryScrollView: UIViewRepresentable {
+    let text: String
+    let onDismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onDismiss: onDismiss)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.isEditable = false
+        textView.isSelectable = false
+        textView.backgroundColor = .clear
+        textView.textColor = .label
+        textView.font = EditorStyle.font
+        textView.text = text
+        textView.isScrollEnabled = true
+        textView.alwaysBounceVertical = true
+        textView.showsVerticalScrollIndicator = false
+        textView.contentInsetAdjustmentBehavior = .always
+        textView.textContainerInset = EditorStyle.textInsets
+        textView.textContainer.lineFragmentPadding = 0
+        textView.textContainer.widthTracksTextView = true
+        textView.delegate = context.coordinator
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.onDismiss = onDismiss
+        if textView.text != text {
+            textView.text = text
         }
-        .coordinateSpace(name: "HistoryScroll")
-        .scrollIndicators(.hidden)
-        .background(Color(.systemBackground))
-        .onPreferenceChange(HistoryTopKey.self) { y in
-            if baseTop == nil {
-                baseTop = y
-            } else {
-                let atTop = y >= (baseTop ?? y) - 4
-                if atTop != isAtTop { isAtTop = atTop }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var onDismiss: () -> Void
+        /// 已到顶后继续下拉的过冲阈值：与首页拉出历史的 90pt 对称（约手指拉 2.9cm）
+        private let pullThreshold: CGFloat = 90
+        private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
+        private var didGiveFeedback = false
+
+        init(onDismiss: @escaping () -> Void) {
+            self.onDismiss = onDismiss
+        }
+
+        /// 过冲量 = 内容被拉到顶部之下的距离；只有「已滚到顶 + 继续往下拉」才 > 0。
+        /// 长文向上滚动（contentOffset 增大）时恒为负或 0，不会误触。
+        private func overscroll(in scrollView: UIScrollView) -> CGFloat {
+            -scrollView.adjustedContentInset.top - scrollView.contentOffset.y
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            didGiveFeedback = false
+            rigidFeedback.prepare()
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if !didGiveFeedback && overscroll(in: scrollView) >= pullThreshold * 0.5 {
+                didGiveFeedback = true
+                let light = UIImpactFeedbackGenerator(style: .light)
+                light.prepare()
+                light.impactOccurred()
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 30)
-                .onEnded { value in
-                    // 手指向下拉且已到顶才返回；向上滚动阅读时 translation.height < 0，绝不误触
-                    guard isAtTop, value.translation.height > 60 else { return }
-                    onDismiss()
-                }
-        )
+
+        /// 松手时过冲仍 ≥ 阈值才返回；往回拖（过冲小于阈值）则不触发。
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            guard overscroll(in: scrollView) >= pullThreshold else {
+                didGiveFeedback = false
+                return
+            }
+            didGiveFeedback = false
+            rigidFeedback.prepare()
+            rigidFeedback.impactOccurred()
+            onDismiss()
+        }
     }
 }
