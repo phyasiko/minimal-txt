@@ -16,6 +16,9 @@ struct RootView: View {
     @State private var bangPayload: BangPayload?
     @State private var isExporting: Bool = false
     @State private var exportContent: ExportDocument?
+    /// 等键盘收完再弹文件选择器：键盘工具栏的按钮点下瞬间键盘会开始收，
+    /// 这时候立刻 present 系统文件面板可能被系统拒掉（"presentation in progress"）。
+    @State private var pendingExport = false
 
     /// 页面转场动画（与「下拉拉出历史」同一套交互式弹簧，进出对称、看得见）。
     private var pageAnimation: Animation {
@@ -30,21 +33,34 @@ struct RootView: View {
             Group {
                 if store.isShowingHistory {
                     HistoryPageView(text: store.previousText) {
-                        store.isShowingHistory = false
+                        dismissHistory()
                     }
                     // 铺满整屏（状态栏/底部横条之下），靠渐隐蒙版柔和收边，不再被安全区硬切
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                     // 从下方顶入（与「往下拉出历史」的手势方向一致，HIG Motion 要求转场方向匹配手势）
-                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom))
+                    .transition(
+                        reduceMotion
+                            ? AnyTransition.opacity
+                            : AnyTransition.move(edge: .bottom)
+                                .combined(with: .opacity)
+                                .combined(with: .scale(scale: 0.94, anchor: .bottom))
+                    )
                 } else {
                     EditorView(
                         store: store,
                         onBigBang: { selection in openBigBang(selection) },
-                        onSaveToFolder: { beginExport() }
+                        onSaveToFolder: { beginExport() },
+                        onCopyAll: { store.copyToPasteboard(store.text) }
                     )
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                     // 历史页顶入时，首页向上让位
-                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top))
+                    .transition(
+                        reduceMotion
+                            ? AnyTransition.opacity
+                            : AnyTransition.move(edge: .top)
+                                .combined(with: .opacity)
+                                .combined(with: .scale(scale: 0.94, anchor: .top))
+                    )
 
                     if store.text.isEmpty {
                         Text("粘贴进来，或者直接开始写")
@@ -65,7 +81,9 @@ struct RootView: View {
                     .transition(
                         reduceMotion
                             ? AnyTransition.opacity
-                            : AnyTransition.move(edge: .bottom).combined(with: .opacity)
+                            : AnyTransition.move(edge: .bottom)
+                                .combined(with: .opacity)
+                                .combined(with: .scale(scale: 0.94, anchor: .bottom))
                     )
             }
         }
@@ -125,6 +143,11 @@ struct RootView: View {
         .onChange(of: inbox.url) { _, _ in
             store.consumePendingImport()
         }
+        .onChange(of: isExporting) { _, presenting in
+            if !presenting, pendingExport {
+                presentExport()
+            }
+        }
         .onAppear {
             store.captureClipboardIfNeeded()
         }
@@ -132,14 +155,30 @@ struct RootView: View {
 
     // MARK: - 大爆炸
 
+    /// 大爆炸永远炸「当前页全文」（用户要求：不承接选中的一段）。
+    /// 参数保留但忽略，只为兼容菜单调用的签名。
     private func openBigBang(_ selection: String) {
-        let chosen = selection.trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = chosen.isEmpty ? store.text : chosen
-        let clipped = String(source.prefix(1500))
+        _ = selection
+        // 打开前取消选区并收起键盘：页面干净（不留蓝色高亮），键盘也不会盖住面板
+        if let tv = store.textView {
+            let caret = tv.selectedRange.location
+            tv.resignFirstResponder()
+            tv.selectedRange = NSRange(location: caret, length: 0)
+        }
+        let clipped = String(store.text.prefix(1500))
         let chips = BigBang.explode(clipped)
         guard !chips.isEmpty else { return }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: 0.22)) {
             bangPayload = BangPayload(chips: chips)
+        }
+    }
+
+    /// 从历史页返回首页的唯一入口（上拉松手 / 轻点）：震一下 + 弹簧转场一并触发。
+    /// 震动只在这里给一次，手势侧不再单独震，避免一次切换震两下。
+    private func dismissHistory() {
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        withAnimation(pageAnimation) {
+            store.isShowingHistory = false
         }
     }
 
@@ -161,6 +200,17 @@ struct RootView: View {
     // MARK: - 保存到文件（系统原生 fileExporter）
 
     private func beginExport() {
+        if let tv = store.textView, tv.isFirstResponder {
+            store.textView?.resignFirstResponder()
+            pendingExport = true
+            return
+        }
+        presentExport()
+    }
+
+    private func presentExport() {
+        pendingExport = false
+        guard exportContent == nil, !isExporting else { return }
         exportContent = ExportDocument(text: store.text)
         isExporting = true
     }
@@ -244,44 +294,43 @@ private struct HistoryScrollView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var onDismiss: () -> Void
-        /// 已到顶后继续下拉的过冲阈值：与首页拉出历史的 90pt 对称（约手指拉 2.9cm）
+        /// 尾部过冲阈值：与首页「到顶下拉」的 90pt 镜像（约手指拉 2.9cm）
         private let pullThreshold: CGFloat = 90
-        private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
+        private let lightFeedback = UIImpactFeedbackGenerator(style: .light)
         private var didGiveFeedback = false
 
         init(onDismiss: @escaping () -> Void) {
             self.onDismiss = onDismiss
         }
 
-        /// 过冲量 = 内容被拉到顶部之下的距离；只有「已滚到顶 + 继续往下拉」才 > 0。
-        /// 长文向上滚动（contentOffset 增大）时恒为负或 0，不会误触。
-        private func overscroll(in scrollView: UIScrollView) -> CGFloat {
-            -scrollView.adjustedContentInset.top - scrollView.contentOffset.y
+        /// 尾部过冲量 = 继续往上拉、把内容顶到可视区底边之下的距离。
+        /// 只有「已滚到底 + 继续上拉」才 > 0；长文正常向上滚动时恒为负，不会误触。
+        private func bottomOverscroll(in scrollView: UIScrollView) -> CGFloat {
+            let contentBottom = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+            let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height
+            return visibleBottom - contentBottom
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             didGiveFeedback = false
-            rigidFeedback.prepare()
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            if !didGiveFeedback && overscroll(in: scrollView) >= pullThreshold * 0.5 {
+            if !didGiveFeedback && bottomOverscroll(in: scrollView) >= pullThreshold * 0.5 {
                 didGiveFeedback = true
-                let light = UIImpactFeedbackGenerator(style: .light)
-                light.prepare()
-                light.impactOccurred()
+                lightFeedback.prepare()
+                lightFeedback.impactOccurred()
             }
         }
 
-        /// 松手时过冲仍 ≥ 阈值才返回；往回拖（过冲小于阈值）则不触发。
+        /// 松手时尾部过冲仍 ≥ 阈值才返回；往回（向下）拖则不触发。
+        /// 震动由 RootView.dismissHistory 统一给一次，这里不重复震。
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            guard overscroll(in: scrollView) >= pullThreshold else {
+            guard bottomOverscroll(in: scrollView) >= pullThreshold else {
                 didGiveFeedback = false
                 return
             }
             didGiveFeedback = false
-            rigidFeedback.prepare()
-            rigidFeedback.impactOccurred()
             onDismiss()
         }
     }

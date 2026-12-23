@@ -210,6 +210,26 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 底部面板要实现「盖到屏幕底边 + 顶部圆角露出内容」必须 `.ignoresSafeArea()`，否则面板底边会被安全区抬高、圆角上沿也错位。
 - 出现/消失动画要在覆盖层容器上 `.animation(_:value:)`，只写 `.transition` 是看不见的。
 
+### 23. 对 `static var` 取地址（`&Coordinator.hostKey`）在 Swift 里编译不过
+- `objc_setAssociatedObject(_: UnsafeRawPointer, ...)` 需要 inout 取址，而 Swift 不允许对 `static` 存储属性做 `&`。
+- 改法：改成 **实例属性** `private var hostKey: UInt8 = 0`，在实例方法里 `&self.hostKey` 即可（key 的地址只要求“不变且唯一”，实例属性足够，因为每个 bar 各存一份关联对象）。需 `import ObjectiveC`。
+
+### 24. `.disabled(_:)` 会级联到整棵子树，连正在进行的手势也会被打断
+- 想表达「拖动面板时内容不接收点击」，写成了 `panel.disabled(abs(dragTranslation) > 2)` —— 结果 grabber 自己也在子树里，位移一超 2pt 就被 disable，拖动直接断掉（用户反馈「拖不动」「抖动」有一部分来自这里）。
+- 正确做法：只禁用手势要隔离的那一块（把 `.disabled` 挂在内容区 chipScroll 上），grabber 永远可交互。
+
+### 25. 面板拖动「上下抖动」的根因是每帧重算布局，不是弹簧参数
+- 拖动中把 `height` 存在 `@State` 里、每帧 `frame(height:)` → `GeometryReader` → 重算流式布局会形成反馈振荡（视觉上整块面板上下抖）。
+- 准则：**拖动期间只改 `offset(y:)` 平移，高度只在松手时切一次**（detent 语义）。grabber 按系统 sheet 规范：36×5pt 胶囊、44pt 热区、点按在 detents 之间切换、VoiceOver 可调。
+
+### 26. 键盘工具栏：`UIInputView(.keyboard)` + `UIHostingController` + 关联对象持有
+- `textView.inputAccessoryView = UIInputView(frame:inputViewStyle: .keyboard)`，`allowsSelfSizing = true`；宿主 `UIHostingController` 的 view 加约束铺满；**必须用关联对象持有 host**，否则被释放后工具栏空白。
+- 按钮用 `glassEffect(.regular.interactive(), in: .capsule)`（iOS 26）对齐键盘 Liquid Glass；低版本退回 `secondarySystemFill` 胶囊。
+- 键盘工具栏上的「保存文件」是异步的：先 `resignFirstResponder()`，等键盘收完（`isExporting` 状态翻转回来）再 `fileExporter`，否则可能遇到 "presentation in progress" 的崩溃。
+
+### 27. 一次切换只震一次：震动入口要唯一
+- 手势侧（scrollViewDidEndDragging）与结构侧（dismissHistory）都发了 `rigid`，一次切换震两下。准则：**震动只放一个地方**（本 App 放在 `RootView.dismissHistory()`），手势侧只发过冲过半程的提示性轻震。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

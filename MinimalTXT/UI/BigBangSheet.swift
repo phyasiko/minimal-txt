@@ -34,8 +34,9 @@ struct BigBangOverlay: View {
             let fallbackBottom: CGFloat = insets.bottom > 0 ? insets.bottom : 34
             let mediumHeight = screenHeight * 0.52
             let largeHeight = screenHeight * 0.90
-            let base = isExpanded ? largeHeight : mediumHeight
-            let height = min(max(base - dragTranslation, 140), largeHeight)
+            // 高度只在松手时切换（detent 语义）；拖动期间用 offset 平移，绝不每帧改 height，
+            // 否则 GeometryReader + frame 反复刷新会形成布局反馈，面板上下抖动。
+            let restHeight = isExpanded ? largeHeight : mediumHeight
 
             ZStack(alignment: .bottom) {
                 // 变暗背景：点空白处收起
@@ -44,9 +45,12 @@ struct BigBangOverlay: View {
                     .contentShape(Rectangle())
                     .onTapGesture { onClose() }
 
-                panel(height: height, bottomInset: fallbackBottom)
-                    .frame(height: height, alignment: .top)
+                // 注意：不能给整块面板加 .disabled(...) 来「拖动时锁内容」——
+                // SwiftUI 的 .disabled 会级联到整棵子树，连 grabber 自己已经开始的拖动手势
+                // 也会被打断。内容区单独处理（见 contentInteractive），grabber 始终可交互。
+                panel(bottomInset: fallbackBottom)
                     .frame(maxWidth: .infinity)
+                    .frame(height: restHeight, alignment: .top)
                     .background(
                         .ultraThinMaterial,
                         in: UnevenRoundedRectangle(
@@ -66,6 +70,8 @@ struct BigBangOverlay: View {
                             style: .continuous
                         )
                     )
+                    // 拖动时整块面板跟手平移（仅 offset，不动布局）
+                    .offset(y: dragTranslation)
             }
         }
         .ignoresSafeArea()
@@ -76,26 +82,38 @@ struct BigBangOverlay: View {
 
     // MARK: - 面板
 
-    private func panel(height: CGFloat, bottomInset: CGFloat) -> some View {
+    private func panel(bottomInset: CGFloat) -> some View {
         VStack(spacing: 0) {
             grabber
             header
+            // 拖动面板期间只让内容区不接收点击/滚动，避免手势竞争导致跳动
             chipScroll(bottomInset: bottomInset)
+                .disabled(dragInFlight)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .clipped()
     }
 
+    /// 面板正被拖动（几乎无位移的「点按」不算，点按由 grabber 自己处理）
+    private var dragInFlight: Bool { abs(dragTranslation) > 2 }
+
     /// 顶部横条：整块面板**唯一**可拖动的位置。
+    /// 规格对齐系统 sheet 的 grabber：36×5pt 圆角胶囊、次级标签色，触摸热区 44pt 高。
+    /// 符合 HIG：可缩放面板必须提供 grabber，且点一下它在 detent 之间切换、
+    /// 拖它跟手缩放，VoiceOver 也能操作。
     private var grabber: some View {
         VStack(spacing: 0) {
             Capsule()
                 .fill(Color(.tertiaryLabel).opacity(0.55))
-                .frame(width: 34, height: 5)
+                .frame(width: 36, height: 5)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 30)
+        .frame(height: 44)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("调整高度")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(isExpanded ? "已展开" : "半屏")
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { value in
@@ -108,9 +126,20 @@ struct BigBangOverlay: View {
                         ? .easeInOut(duration: 0.15)
                         : .spring(response: 0.38, dampingFraction: 0.86)
 
+                    // 一次点按（几乎没位移）：按 HIG 在 detents 之间切换，不关闭
+                    if abs(drag) < 6 && abs(predicted) < 6 {
+                        withAnimation(animation) {
+                            isExpanded.toggle()
+                            dragTranslation = 0
+                        }
+                        return
+                    }
+
                     if isExpanded {
                         if drag > 220 || predicted > 420 {
-                            withAnimation(animation) { dragTranslation = 0 }
+                            withAnimation(animation) {
+                                dragTranslation = 0
+                            }
                             onClose()
                         } else {
                             withAnimation(animation) {
@@ -120,7 +149,9 @@ struct BigBangOverlay: View {
                         }
                     } else {
                         if drag > 140 || predicted > 300 {
-                            withAnimation(animation) { dragTranslation = 0 }
+                            withAnimation(animation) {
+                                dragTranslation = 0
+                            }
                             onClose()
                         } else {
                             withAnimation(animation) {

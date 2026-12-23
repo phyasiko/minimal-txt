@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ObjectiveC
 
 enum EditorStyle {
     static let fontSize: CGFloat = 17
@@ -120,6 +121,7 @@ struct EditorView: UIViewRepresentable {
     @ObservedObject var store: NoteStore
     let onBigBang: (String) -> Void
     let onSaveToFolder: () -> Void
+    let onCopyAll: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -164,20 +166,10 @@ struct EditorView: UIViewRepresentable {
             textView.bottomEdgeEffect.isHidden = true
         }
 
-        // 任意位置长按：用系统原生 UIEditMenuInteraction 唤出自定义菜单，
-        // 且不要求先选中文字——长按屏幕即可出「大爆炸」「存到文件夹」，编辑项另在下一级。
-        let longPress = UILongPressGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handleLongPress(_:))
-        )
-        longPress.minimumPressDuration = 0.35
-        longPress.cancelsTouchesInView = false
-        longPress.delegate = context.coordinator
-        textView.addGestureRecognizer(longPress)
-
-        let menuInteraction = UIEditMenuInteraction(delegate: context.coordinator)
-        textView.addInteraction(menuInteraction)
-        context.coordinator.editMenuInteraction = menuInteraction
+        // 不注册自定义长按：任意位置长按会把光标跳到末尾，用户明确取消。
+        // 选字与菜单全部交回系统（原生「拷贝/剪切/粘贴/全选」），
+        // 我们只通过 UITextViewDelegate 的 editMenuForTextIn 追加「更多」子菜单。
+        textView.inputAccessoryView = context.coordinator.makeAccessoryBar()
 
         store.textView = textView
         return textView
@@ -212,15 +204,13 @@ struct EditorView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject,
-                             UITextViewDelegate,
-                             UIGestureRecognizerDelegate,
-                             UIEditMenuInteractionDelegate {
+                             UITextViewDelegate {
         var parent: EditorView
         var lastScrollTopToken = 0
         var lastScrollBottomToken = 0
         var lastKnownText: String = ""
-        weak var editMenuInteraction: UIEditMenuInteraction?
-
+        /// 本次下拉是否已由手势那侧给过 rigid 震动（RootView 据此去重，避免一次切换震两下）
+        var didFireHistoryHaptic = false
         /// 拉出历史的阻力阈值与半程触感临界点
         // UIScrollView 橡皮筋会压缩位移，90/45pt contentOffset 约等于手指拉 2.9/1.3cm
         private let pullThreshold: CGFloat = 90
@@ -251,6 +241,7 @@ struct EditorView: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             didArmHistoryFeedback = false
+            didFireHistoryHaptic = false
             rigidFeedback.prepare()
         }
 
@@ -273,195 +264,66 @@ struct EditorView: UIViewRepresentable {
             }
             didArmHistoryFeedback = false
             haptic(.rigid)
+            didFireHistoryHaptic = true
             withAnimation(EditorStyle.pageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
                 store.isShowingHistory = true
             }
         }
 
-        // MARK: - 任意位置长按（不要求选中文字）
+        // MARK: - 键盘上方工具栏（三个胶囊，与系统键盘同款材质）
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            // 滚动时手指在动我们不参与；长按拖动选字期间不弹键盘/不让滚动抢
-            !(otherGestureRecognizer is UIPanGestureRecognizer && !isDragSelecting)
+        func makeAccessoryBar() -> UIView {
+            let bar = UIInputView(
+                frame: CGRect(x: 0, y: 0, width: 0, height: 56),
+                inputViewStyle: .keyboard
+            )
+            bar.autoresizingMask = [.flexibleWidth]
+            bar.allowsSelfSizing = true
+
+            // 工具栏内容交给 SwiftUI：胶囊用系统材质（ultraThinMaterial / glassEffect），
+            // 外观与键盘同族，深浅色自动适配
+            let actions = KeyboardBarActions(
+                copy: { [weak self] in self?.parent.onCopyAll() },
+                bigBang: { [weak self] in self?.parent.onBigBang("") },
+                save: { [weak self] in self?.parent.onSaveToFolder() }
+            )
+            let host = UIHostingController(rootView: KeyboardBarView(actions: actions))
+            host.view.backgroundColor = .clear
+            host.view.translatesAutoresizingMaskIntoConstraints = false
+            bar.addSubview(host.view)
+            NSLayoutConstraint.activate([
+                host.view.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+                host.view.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+                host.view.topAnchor.constraint(equalTo: bar.topAnchor),
+                host.view.bottomAnchor.constraint(equalTo: bar.bottomAnchor)
+            ])
+            objc_setAssociatedObject(bar, &self.hostKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return bar
         }
 
-        /// 让自定义长按优先于系统文本长按（系统那个只有命中文字才触发，还要求选字）。
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            false
-        }
+        /// 用实例属性做关联 key 的地址：Swift 不允许对 `static var` 做 `&`（inout），
+        /// 之前写成 `&Coordinator.hostKey` 会编译报错。
+        private var hostKey: UInt8 = 0
 
-        /// 自定义长按是「按住 + 滑动」的组合手势，不能让滚动手势把它抢走
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            false
-        }
+        // MARK: - 菜单（系统原生 + 「更多」子菜单）
 
-        /// 长按：按住即选中落点下的词并弹菜单；不松手继续滑动则按原生手感扩选文字。
-        /// 上一版长按后只落光标、不响应拖动，导致「按住 + 滑」完全选不了字。
-        private var dragAnchor: UITextPosition?
-        private var pressStartPoint: CGPoint = .zero
-        private var isDragSelecting = false
-
-        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard let textView = gesture.view as? UITextView else { return }
-            let point = gesture.location(in: textView)
-
-            switch gesture.state {
-            case .began:
-                isDragSelecting = false
-                editMenuInteraction?.dismissMenu()
-                textView.becomeFirstResponder()
-
-                // 选中落点下的词（原生手感），记下拖动锚点
-                pressStartPoint = point
-                let position = textView.closestPosition(to: point) ?? textView.beginningOfDocument
-                var anchor = position
-                let word = textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: UITextDirection.storage(.forward))
-                    ?? textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: UITextDirection.storage(.backward))
-                if let word {
-                    textView.selectedTextRange = word
-                    anchor = word.start
-                } else if let caret = textView.textRange(from: position, to: position) {
-                    textView.selectedTextRange = caret
-                }
-                dragAnchor = anchor
-
-                // 稍等片刻再弹菜单：期间若手指开始滑动拖选，就不弹，避免打断选字
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak textView] in
-                    guard let self, let textView, !self.isDragSelecting else { return }
-                    let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
-                    self.editMenuInteraction?.presentEditMenu(with: config)
-                }
-
-            case .changed:
-                guard let anchor = dragAnchor else { return }
-                // UILongPressGestureRecognizer 没有 translation，用起手点与当前点的位移
-                let moved = abs(point.x - pressStartPoint.x) + abs(point.y - pressStartPoint.y)
-                guard moved > 16 else { return }
-                if !isDragSelecting {
-                    isDragSelecting = true
-                    editMenuInteraction?.dismissMenu()
-                }
-                let current = textView.closestPosition(to: point) ?? anchor
-                // 用 offset(from:to:) 判断前后（UITextPosition 没有 compare）
-                let forward = textView.offset(from: anchor, to: current) >= 0
-                let range = forward
-                    ? textView.textRange(from: anchor, to: current)
-                    : textView.textRange(from: current, to: anchor)
-                if let range {
-                    textView.selectedTextRange = range
-                }
-
-            case .ended, .cancelled, .failed:
-                if gesture.state == .ended, isDragSelecting,
-                   let range = textView.selectedTextRange, !range.isEmpty {
-                    // 拖选松手后重新弹出菜单，锚在选区上方
-                    let rect = textView.firstRect(for: range)
-                    let config = UIEditMenuConfiguration(
-                        identifier: nil,
-                        sourcePoint: CGPoint(x: rect.midX, y: max(rect.minY, 0))
-                    )
-                    editMenuInteraction?.presentEditMenu(with: config)
-                }
-                isDragSelecting = false
-                dragAnchor = nil
-
-            default:
-                break
-            }
-        }
-
-        func editMenuInteraction(
-            _ interaction: UIEditMenuInteraction,
-            menuFor configuration: UIEditMenuConfiguration,
-            suggestedActions: [UIMenuElement]
-        ) -> UIMenu? {
-            _ = suggestedActions
-            let selected = selectedText(in: interaction.view as? UITextView)
-            return buildMenu(selected: selected)
-        }
-
-        func editMenuInteraction(
-            _ interaction: UIEditMenuInteraction,
-            targetRectFor configuration: UIEditMenuConfiguration
-        ) -> CGRect {
-            CGRect(origin: configuration.sourcePoint, size: CGSize(width: 1, height: 1))
-        }
-
+        /// 系统编辑菜单的扩展入口：只把「更多」塞进 suggestedActions 之后，
+        /// 基础项（拷贝/剪切/粘贴/全选）和系统行为完全原生。
         func textView(
             _ textView: UITextView,
             editMenuForTextIn range: NSRange,
             suggestedActions: [UIMenuElement]
         ) -> UIMenu? {
-            _ = suggestedActions
-            let string = textView.text as NSString
-            var selected = ""
-            if range.location != NSNotFound,
-               range.length > 0,
-               range.location + range.length <= string.length {
-                selected = string.substring(with: range)
-            }
-            return buildMenu(selected: selected)
-        }
-
-        private func selectedText(in textView: UITextView?) -> String {
-            guard let textView,
-                  let range = textView.selectedTextRange,
-                  !range.isEmpty else { return "" }
-            return textView.text(in: range) ?? ""
-        }
-
-        /// 一级菜单：系统标准编辑项 + 「更多」子菜单（右侧带展开箭头 ›），展开后是「大爆炸」「存到文件夹」。
-        ///
-        /// 按 Apple 原生编辑器（备忘录、信息）的规矩：
-        /// - 文案用中文 iOS 编辑菜单的标准叫法（拷贝 / 剪切 / 粘贴 / 全选）；
-        /// - 动作按当前状态禁用（无选区不能拷贝/剪切/全选，剪贴板无文本不能粘贴），灰掉而不是点了没反应；
-        /// - 子菜单必须有非空标题，空标题会被当成内联分组，标题和 › 都不画（上一版就是这样变空的）；
-        /// - 有意忽略 suggestedActions，去掉简⇄繁 / 自动填充 / 查询 / 翻译 / 搜索网页 / 学习 / 共享。
-        private func buildMenu(selected: String) -> UIMenu {
-            let textView = parent.store.textView
-            let hasSelection = !(textView?.selectedTextRange?.isEmpty ?? true)
-            let hasText = !(textView?.text ?? "").isEmpty
-            let canPaste = UIPasteboard.general.hasStrings
-
-            func standard(_ title: String, _ selector: String, enabled: Bool) -> UIAction {
-                UIAction(title: title, attributes: enabled ? [] : .disabled) { [weak self] _ in
-                    guard let textView = self?.parent.store.textView else { return }
-                    UIApplication.shared.sendAction(Selector(selector), to: nil, from: textView, for: nil)
-                    if selector == "copy:" || selector == "cut:" {
-                        self?.parent.store.syncPasteboardChangeCount()
-                    }
-                }
-            }
-
-            // 文案用中文「拷贝」（中文 iOS 系统编辑菜单里的标准叫法，不是「复制」）。
-            // 注意：不能用 String(localized: "Copy")——工程没有 Localizable.strings，
-            // 查不到词条就会直接显示英文；系统菜单的中文是 UIKit 自己的本地化，不对外发光键。
-            let basic: [UIMenuElement] = [
-                standard("拷贝", "copy:", enabled: hasSelection),
-                standard("剪切", "cut:", enabled: hasSelection),
-                standard("粘贴", "paste:", enabled: canPaste),
-                standard("全选", "selectAll:", enabled: hasText)
-            ]
+            _ = range
             let bang = UIAction(title: "大爆炸", image: UIImage(systemName: "sparkles")) { [weak self] _ in
-                self?.parent.onBigBang(selected)
+                self?.parent.onBigBang("")
             }
             let folder = UIAction(title: "存到文件夹", image: UIImage(systemName: "folder")) { [weak self] _ in
                 self?.parent.onSaveToFolder()
             }
-            let extras = UIMenu(
-                title: "更多",
-                children: [bang, folder]
-            )
-            return UIMenu(children: basic + [extras])
+            let extras = UIMenu(title: "更多", children: [bang, folder])
+            return UIMenu(children: suggestedActions + [extras])
         }
+
     }
 }
