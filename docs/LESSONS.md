@@ -59,6 +59,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
     - `51354300184`（v3.1 build 15，commit `86ce057`，产物 `/workspace/落纸-v3.1-build15-unsigned.ipa`，SHA256 `968c406e817b95482e228b31370f5b4902699de9520dc232348db16530a88181`，956016 字节，3.1 build 15，arm64，unzip -t 通过）；
     - `51358360698`（v3.1 build 16 首次，commit `bf2e91e`，失败：`BigBangSheet.swift:420:5 error: overriding declaration requires an 'override' keyword`，`ContentVerticalDragBlock.init()` 需 `override init()`）；
     - `51358948212`（v3.1 build 16，commit `2fa99c7`，产物 `/workspace/落纸-v3.1-build16-unsigned.ipa`，SHA256 `4bb01e787c7b248d5d7a1e6da87cf3241a9c4bc375bc82ba3a73e0066fcd162b`，959619 字节，3.1 build 16，arm64，unzip -t 通过）；
+    - `51363586530`（v3.1 build 18，包含 build 17 全部改动 + build 18 边缘固定渐隐；commit `88db80f`，产物 `/workspace/落纸-v3.1-build18-unsigned.ipa`，SHA256 `4b138c2a70dfe31e47f809d316536b33e8565ffcf0a67b8465aa288b830d49da`，958753 字节，3.1 build 18，arm64，unzip -t 通过）；
   - 失败（已修）：`51309041830`（v2.1 初版，`extra argument 'height' in call`）、`51324775535`（v2.7 build 9 初版，commit `b70fc4a`，4 个编译错误，见第五点五 B 类）。
 
 ---
