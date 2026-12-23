@@ -215,13 +215,15 @@ struct RootView: View {
         guard bangController == nil, let host = topViewController() else { return }
         let controller = BigBangSheetController(chips: chips)
         // 用控制器自身作为 sheet 代理（NSObject 子类，可遵守类协议），不需额外包装对象
-        controller.onCopyDone = { [weak self] value in
-            self?.store.copyToPasteboard(value)
+        // RootView 是 struct，不能 [weak self]：直接持有 store（类）即可，控制器的回调只活到弹窗关闭
+        controller.onCopyDone = { value in
+            store.copyToPasteboard(value)
         }
-        // 下滑关闭或复制后都会走这里清理：弱引用控制器，控制器释放时比较结果仍为「非同一对象」→ 不误清
-        controller.onDismissed = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            if self.bangController === controller { self.bangController = nil }
+        controller.onDismissed = { [weak controller] in
+            guard let controller else { return }
+            // 捕获当前 body 求值时的 self 副本；@State 的底层存储是引用类型，
+            // 在异步回调里写 @State 仍能生效（DispatchQueue.main 下最快路径）。
+            if bangController === controller { bangController = nil }
         }
         controller.presentationController?.delegate = controller
         bangController = controller

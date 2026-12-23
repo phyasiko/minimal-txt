@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、只留一条历史、无按钮无导航栏。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.4 (build 6)`，显示名 `落纸`。
+当前版本 `2.7 (build 9)`，显示名 `落纸`。
 
 ---
 
@@ -47,13 +47,15 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 2.1`，`CURRENT_PROJECT_VERSION = 3`（两处 Debug/Release 都要改，`project.pbxproj` 里 grep 确认）。
-- **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。
-- **认证**：项目资产（网盘 `tdrive`）里找 `github_pat`（file `eQbGMiyGTrKJ`），下载到 600 权限临时文件，`GH_TOKEN="$(tr -d '\r\n' < 文件)"`，用完 `rm`。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
-- **产物交付**：下载到 `/workspace/`，报 run id、大小、SHA256，用 present_files 交付。
-- **本轮已知成功 run**：`51304362448`（v2.0，提交 `a3a84b2`）、`51310443308`（v2.1 修复后，提交 `0665305`，1m15s，产物 `17653121366`）。
-- **v2.2 版本**：`MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 4`。
-- **失败 run（已修复）**：`51309041830`（v2.1 初版，提交 `42fbe88`，Archive 失败：`extra argument 'height' in call`）。
+- **版本**：`MARKETING_VERSION = 2.7`，`CURRENT_PROJECT_VERSION = 9`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
+- **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
+- **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
+- **推送**：`git -c credential.helper='!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f' push origin main`（内联 helper，不写 `.git/config`）。触发：`gh workflow run build.yml --repo phyasiko/minimal-txt --ref main`，随后 `gh run list` 取 run id。
+- **产物交付**：`gh run download <id>` 后复制到 `/workspace/落纸-vX.Y-buildN-unsigned.ipa`，校验 SHA256 与 Info.plist 版本，用 present_files 交付。
+- **已知结果**：
+  - 成功：`51304362448`（v2.0）、`51310443308`（v2.1）、`51321493261`（v2.5 build 7，commit `87c1ee5`）；
+  - 失败（已修）：`51309041830`（v2.1 初版，`extra argument 'height' in call`）、`51324775535`（v2.7 build 9 初版，commit `b70fc4a`，4 个编译错误，见第五点五 B 类）。
 
 ---
 
@@ -185,7 +187,8 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - **根因**：自定义 `UILongPressGestureRecognizer` 在 `.began` 只落光标并弹菜单，不处理 `.changed`，把系统自带的「长按 + 拖动选字」覆盖住了。
 - **准则**：`.began` 先选中落点下的词（`tokenizer.rangeEnclosingPosition(..., .word)`）并记锚点；`.changed` 位移超过 16pt 时 `dismissMenu()` 并用 `textRange(from:to:)` 扩选（注意按 `compare` 排先后）；`.ended` 若有选区再按选区位置 `presentEditMenu`。弹菜单延后 0.08s，若已进入拖选则不弹。
 
-### 21. 系统 `.sheet` 任意位置可拖动 ⇒ 误触；自绘面板只让顶条拖动
+### 21.（已推翻，见第 31 条）系统 `.sheet` 任意位置可拖动 ⇒ 误触；自绘面板只让顶条拖动
+> ⚠️ 此条已被第 31 条推翻：用户明确要求用苹果原生弹窗（与「文件」App 一致），大爆炸已改用 `UISheetPresentationController`，不再自绘。保留此条只为记录当时的原因。
 - **现象**：大爆炸面板里点词/滑动时整块面板被拖走，误操作。
 - **根因**：SwiftUI `.sheet` 的 detent 拖动不接受「仅手柄」限制，内容区非滚动部分随便拖都会移动面板。
 - **准则**：需要严格限定拖动区域时，不用系统 sheet，自己写底部面板覆盖层：仅顶部 grabber 上加 `DragGesture`，内容区只负责滚动；`onClose` 只在拖过阈值时调用。
@@ -269,19 +272,73 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 ### 34. 传给 SwiftUI 内容视图的回调不能是 `let`
 - `BigBangSheetContent` 用成员初始化器注入 `onCopy` 后，控制器再 `rootView.onCopy = ...` 会报 `cannot assign to property: 'onCopy' is a 'let' constant`；凡是要在初始化后再接线的回调都声明为 `var`。
 
+## 五点五、编译前自检清单（每次 push + 构建之前必须逐项过）
+
+> 背景：本项目多次出现「本地改完直接推 → Archive 编译失败 → 再修再推」。沙箱里**没有 Swift 编译器**，无法本地 type-check，所以自检必须靠人工条目化核对。
+> 规则：**用户说「推送/编译」之后、执行 `git push` 之前**，逐条过下面 A / B / C 三组；本次改动碰到的 API 签名要重新核对，拿不准就查文档或改成保守写法，再推。
+
+### A. 机械项（每次都查）
+
+| # | 检查 | 怎么查 |
+|---|---|---|
+| A1 | 改动文件括号配平（`()` `[]` `{}`） | 小脚本扫描（忽略字符串内）；不配平绝不推 |
+| A2 | 新增/修改文件是否需要动 `project.pbxproj` | 优先修改**已有**.swift 文件，避免改 pbxproj Sources 列表 |
+| A3 | `git status` 无敏感文件、临时产物、`.bak` | `git status --short` |
+| A4 | 版本号两处一致（Debug / Release） | `grep -c` 计数应为 2 |
+| A5 | 文档同步：README / ARCHITECTURE / LESSONS | 至少 README 一行 + ARCHITECTURE 版本 |
+| A6 | 凭据扫描只按真实形态（`github_pat_`、`ghp_`、`-----BEGIN`、`sk-`） | 不对 `token`/`secret` 字样误报 |
+| A7 | 没有残留死代码引用被删的符号 | `grep -rn "旧类型名"` 必须无结果 |
+
+### B. Swift / UIKit 类型层面的高频坑（每一次都栽在这）
+
+| # | 坑 | 规则 | 本次实例 |
+|---|---|---|---|
+| B1 | **SwiftUI struct 不能遵守类协议**（`NSObjectProtocol` 系：`UIAdaptivePresentationControllerDelegate`、`UIGestureRecognizerDelegate`、`UITextViewDelegate`、`UIScrollViewDelegate` 等） | 代理必须是 `NSObject` 子类；优先让承载它的 `UIViewController`/`UIView` 子类自己遵守，别给 SwiftUI `View` 加 extension | `extension RootView: UIAdaptivePresentationControllerDelegate` → `non-class type 'RootView' cannot conform to class protocol ...` |
+| B2 | **NSObject 继承链上已声明的方法要 `override`** | `UIView`/`UIViewController`/`NSObject` 子类里写 `gestureRecognizerShouldBegin(_:)`、`init(frame:)`、`layoutSubviews()` 等必须 `override`；`UIGestureRecognizerDelegate` 的方法（`shouldRecognizeSimultaneouslyWith`）不需要 | `ChipBoardView` 的 `gestureRecognizerShouldBegin` 需要 `override` |
+| B3 | **SwiftUI 内容视图的回调要可变** | 控制器 init 之后才接线的回调一律 `var`，不要 `let` | `rootView.onCopy = ...` → `cannot assign to property: 'onCopy' is a 'let' constant` |
+| B4 | **API 签名 / 可用版本** | 写之前对照 Apple 文档：`Detent.custom(identifier:resolver:)`（iOS 16+，闭包返回 `CGFloat?`）、`UIScrollEdgeEffect`（iOS 26）、`WritableDocument`（iOS 27，部署 17 不可用 → 用 `FileDocument`）、`UIAction.Identifier` 只有 `paste*`/`newFromPasteboard` 等 | 第 2、3、11 条 |
+| B5 | **`UIGestureRecognizer` 基类没有 `translation(in:)`** | 先 `as? UIPanGestureRecognizer` | 第 29 条 |
+| B6 | **`static` 存储属性不能取地址 `&`** | 关联对象 key 用实例属性 | 第 23 条 |
+| B7 | **SwiftUI 重载与修饰符** | `.frame` 没有 `(maxWidth:height:)` 混合重载；`.disabled(_:)` 会级联整棵子树打断手势 | 第 2、24 条 |
+| B8 | **可空参数** | `fileDialogDefaultDirectory(...)` 入参是 `URL?`，要传非可选；`Detent` 闭包返回 `CGFloat?` 要显式标注 | 第 11 条 + commit `87c1ee5` |
+| B9 | **引用类型的持有与清理** | 弹窗控制器放 `@State` 持有；dismiss 回调里置 nil；闭包用 `[weak self]` 防循环 | `bangController` + `BigBangSheetController` 自任代理 |
+| B10 | **访问级别** | 被另一文件用的类型不能是 `private`/`fileprivate`，否则 `cannot find type` | `BigBangSheetController` 被 `RootView` 引用，必须 internal |
+| B11 | **SwiftUI struct 里不能 `[weak self]`** | `View` 是 struct，`weak` 只能用于 class / 类约束协议；回调改成捕获类成员（如 `store`）或不用 weak，别对着 `self` 写 `[weak self]` | `RootView` 的 `controller.onCopyDone = { [weak self] ... }` → `'weak' may only be applied to class and class-bound protocol types, not 'RootView'` |
+
+### C. 逻辑层必查（不是编译错，但会被用户打回）
+
+| # | 检查 |
+|---|---|
+| C1 | 交互与 Apple 原生一致（先问「苹果原生 App 会怎么做」） |
+| C2 | 震动只有唯一个入口（一次动作只震一次） |
+| C3 | 新 UI 处理「减弱动态效果」（`reduceMotion`） |
+| C4 | 可点元素 ≥ 44pt、有 `accessibilityLabel` |
+| C5 | 安全区只算一次；要盖到屏幕底边的面板用 `.ignoresSafeArea()` |
+| C6 | 系统手势 vs 自定义手势：`gestureRecognizerShouldBegin` 按位移方向分工 |
+| C7 | 键盘/文件选择器/弹窗的 present 时机：先 `resignFirstResponder()`，等键盘收完再 present |
+
+### D. 推完之后
+
+- 一次 commit、一次 push、一次构建；推送后只登记一次 run id 与触发时间。
+- 后台 `gh run watch <id> --interval 15 --exit-status` 等结果；失败只拉失败步骤最后 100–150 行，定位后修**一次**再推。
+- 修复后回到本清单：**导致失败的那条补成 B 类新条目**（或给已有条目加实例），再推。
+
+---
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。
 2. 需求不明确 → 先找原文（对话分享链接可解析 `conversation-data.json`），拿不到就明说只基于摘要推断。
 3. 改 SwiftUI/UIKit API 前，先核对官方签名/可用版本。
 4. 用户的"三条真实要求"是判断对错的最高标准，别被旧摘要带偏。
-5. 出错时：拉日志 → 定位根因 → 修一次 → 重推 → 把教训写回本文件。
+5. 出错时：拉日志 → 定位根因 → 修一次 → 重推 → 把教训写回本文件（并更新五点五自检表）。
+6. **用户说「推送/编译」之后，先跑一遍五点五 A / B / C 自检表，再 `git push`**；没碰的文件里若有同类写法（例如 `extension SomeView: Delegate`）也顺手扫一遍，确认没有第二个同类错误。
 
 ---
 
 ## 七、待补充（轮转时如有新增就继续加）
 
-- [ ] 真机确认：状态栏模糊观感、长按二级菜单、历史页返回手势、rigid 触感强度
+- [ ] 真机确认：状态栏模糊观感、长按二级菜单、历史页返回手势、rigid 触感强度、大爆炸原生 sheet 的惯性/吸附/变暗
 - [ ] 是否做代码显示（等宽/高亮，用户曾问「代码显示有没有处理过」）
 - [ ] 动态类型是否要放开（当前固定 17pt，已列为有意取舍）
 - [ ] Share Extension / 单测 target（M1）
