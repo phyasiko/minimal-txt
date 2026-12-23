@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>OneStep</string>
+	<string>落纸</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -8,32 +8,38 @@ struct Toast: Identifiable, Equatable {
     let message: String
 }
 
-/// 一份常驻草稿：正文、落盘、快照、剪贴板收录都在这里。
+/// 单页文稿：当前页 + 至多一条历史页。
+/// 剪贴板收录即整页替换，剪贴板原文照录，不追加、不加时间戳、不加任何装饰。
 final class NoteStore: ObservableObject {
     @Published var text: String = "" {
         didSet {
             if text != oldValue { scheduleSave() }
         }
     }
+    /// 历史页：只保留上一条内容，最多一条
+    @Published var previousText: String = "" {
+        didSet {
+            if previousText != oldValue { scheduleSave() }
+        }
+    }
     @Published var toast: Toast?
-    @Published var scrollToken: Int = 0
+    /// 整页替换后滚回顶部
+    @Published var scrollTopToken: Int = 0
+    /// 主动插入选词后滚到底部
+    @Published var scrollBottomToken: Int = 0
+    /// 是否停留在历史页
+    @Published var isShowingHistory = false
 
     weak var textView: UITextView?
 
     private let fileManager = FileManager.default
     private let fileURL: URL
+    private let historyURL: URL
     private let snapshotDir: URL
     private let defaults = UserDefaults.standard
 
     private var pendingSave: DispatchWorkItem?
     private var pendingToast: DispatchWorkItem?
-
-    private static let stampFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M / d  HH:mm"
-        return formatter
-    }()
 
     private static let snapshotFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -42,16 +48,24 @@ final class NoteStore: ObservableObject {
         return formatter
     }()
 
+    /// 旧版追加格式的时间戳行，仅用于一次性迁移
+    private static let legacyStampPattern = #"^\d{1,2} / \d{1,2}  \d{2}:\d{2}\n"#
+
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         fileURL = docs.appendingPathComponent("clipboard.txt", isDirectory: false)
+        historyURL = docs.appendingPathComponent("history.txt", isDirectory: false)
         snapshotDir = docs.appendingPathComponent("Snapshots", isDirectory: true)
         try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
 
         // 先读旧内容，再把它留一份快照；顺序反了会把新内容当成旧版留档。
         let saved = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        let savedHistory = (try? String(contentsOf: historyURL, encoding: .utf8)) ?? ""
         rotateSnapshot()
-        text = saved
+
+        let migrated = Self.migrateIfNeeded(saved)
+        text = migrated.current
+        previousText = savedHistory.isEmpty ? migrated.previous : savedHistory
 
         JiebaTokenizer.shared.prepare()
     }
@@ -76,12 +90,29 @@ final class NoteStore: ObservableObject {
     }
 
     func saveNow() {
-        guard let data = text.data(using: .utf8) else { return }
-        do {
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            // 写入失败时保留内存内容，下一次编辑会重试
+        write(text, to: fileURL)
+        write(previousText, to: historyURL)
+    }
+
+    private func write(_ content: String, to url: URL) {
+        guard let data = content.data(using: .utf8) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// 旧版「时间戳 + 无限追加」→ 新版「当前页 + 一条历史」的一次性迁移。
+    private static func migrateIfNeeded(_ saved: String) -> (current: String, previous: String) {
+        guard saved.range(of: legacyStampPattern, options: .regularExpression) != nil else {
+            return (saved, "")
         }
+        let sections = saved.components(separatedBy: "\n\n").compactMap { section -> String? in
+            guard let newline = section.firstIndex(of: "\n") else { return nil }
+            let body = String(section[section.index(after: newline)...])
+            return body.isEmpty ? nil : body
+        }
+        guard !sections.isEmpty else { return ("", "") }
+        let current = sections[sections.count - 1]
+        let previous = sections.count >= 2 ? sections[sections.count - 2] : ""
+        return (current, previous)
     }
 
     // MARK: - 快照（每次启动留一版，滚动保留 20 份）
@@ -123,36 +154,20 @@ final class NoteStore: ObservableObject {
             lastChangeCount = current
             return
         }
-
-        let content = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         lastChangeCount = current
-        guard !content.isEmpty else { return }
-        // 同一段文字若已经在正文尾部，就不再追加（防止 onAppear 与 scenePhase 各触发一次）
-        if let last = lastSectionText(), last == content { return }
-        appendSection(content)
+        guard !raw.isEmpty else { return }
+        // 同一段文字若已在当前页，就不再替换（防止 onAppear 与 scenePhase 各触发一次）
+        if raw == text { return }
+        replaceCurrent(with: raw)
     }
 
-    /// 取正文最后一段的正文部分（不含时间戳行），用于重复收录判断。
-    private func lastSectionText() -> String? {
-        guard !text.isEmpty else { return nil }
-        let parts = text.components(separatedBy: "\n\n")
-        guard let tail = parts.last else { return nil }
-        // 段落形如 "M / d  HH:mm\n内容"
-        guard let newline = tail.firstIndex(of: "\n") else { return tail }
-        return String(tail[tail.index(after: newline)...])
-    }
-
-    private func appendSection(_ content: String) {
-        let stamp = Self.stampFormatter.string(from: Date())
-        if text.isEmpty {
-            text = "\(stamp)\n\(content)"
-        } else if text.hasSuffix("\n") {
-            text += "\n\(stamp)\n\(content)"
-        } else {
-            text += "\n\n\(stamp)\n\(content)"
-        }
-        scrollToken += 1
-        scheduleSave()
+    /// 整页替换：旧当前页降为唯一历史页，新内容原文照录，不加时间戳、不追加。
+    private func replaceCurrent(with content: String) {
+        let outgoing = text
+        text = content
+        if !outgoing.isEmpty { previousText = outgoing }
+        isShowingHistory = false
+        scrollTopToken += 1
     }
 
     /// 把选中的词复制回剪贴板，并同步 changeCount，避免把自己写的内容再收录一次。
@@ -163,7 +178,12 @@ final class NoteStore: ObservableObject {
         showToast("已复制 \(string.count) 个字")
     }
 
-    /// 大爆炸选词 → 插入到正文末尾。
+    /// 系统「拷贝 / 剪切」菜单写剪贴板后调用，同样避免下次进前台误收录。
+    func syncPasteboardChangeCount() {
+        lastChangeCount = UIPasteboard.general.changeCount
+    }
+
+    /// 大爆炸选词 → 插入到当前页末尾（用户主动编辑，不走剪贴板收录）。
     func insertInline(_ string: String) {
         let piece = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !piece.isEmpty else { return }
@@ -174,7 +194,7 @@ final class NoteStore: ObservableObject {
         } else {
             text += "\n" + piece
         }
-        scrollToken += 1
+        scrollBottomToken += 1
     }
 
     func showToast(_ message: String) {
@@ -198,9 +218,8 @@ final class NoteStore: ObservableObject {
 
         guard let data = try? Data(contentsOf: url) else { return }
         guard let decoded = Self.decodeText(data) else { return }
-        let content = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return }
-        appendSection(content)
+        guard !decoded.isEmpty else { return }
+        replaceCurrent(with: decoded)
     }
 
     private static func decodeText(_ data: Data) -> String? {

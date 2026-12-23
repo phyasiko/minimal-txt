@@ -10,6 +10,7 @@ struct RootView: View {
 
     @ObservedObject var store: NoteStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var inbox = ImportInbox.shared
     @ObservedObject private var folderSaver = FolderSaver.shared
 
@@ -21,19 +22,30 @@ struct RootView: View {
             Color(.systemBackground)
                 .ignoresSafeArea()
 
-            EditorView(
-                store: store,
-                onBigBang: { selection in openBigBang(selection) },
-                onSaveToFolder: { saveToFolder() }
-            )
+            if store.isShowingHistory {
+                HistoryPageView(text: store.previousText) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(EditorStyle.pageAnimation(reduceMotion: reduceMotion)) {
+                        store.isShowingHistory = false
+                    }
+                }
+                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top))
+            } else {
+                EditorView(
+                    store: store,
+                    onBigBang: { selection in openBigBang(selection) },
+                    onSaveToFolder: { saveToFolder() }
+                )
+                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom))
 
-            if store.text.isEmpty {
-                Text("粘贴进来，或者直接开始写")
-                    .font(.system(size: EditorStyle.fontSize))
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .padding(.leading, EditorStyle.insetLeft)
-                    .padding(.top, EditorStyle.insetTop + safeTopPadding)
-                    .allowsHitTesting(false)
+                if store.text.isEmpty {
+                    Text("粘贴进来，或者直接开始写")
+                        .font(.system(size: EditorStyle.fontSize))
+                        .foregroundStyle(Color(.tertiaryLabel))
+                        .padding(.leading, EditorStyle.insetLeft)
+                        .padding(.top, EditorStyle.insetTop + safeTopPadding)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -114,5 +126,34 @@ struct RootView: View {
         guard folderSaver.adopt(url) else { return }
         _ = folderSaver.write(store.text)
         store.showToast("已保存到「\(folderSaver.folderName ?? url.lastPathComponent)」")
+    }
+}
+
+/// 历史页：只读、仅一条历史内容；上滑返回当前页。
+private struct HistoryPageView: View {
+    let text: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(.system(size: EditorStyle.fontSize))
+                .foregroundStyle(Color(.label))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, EditorStyle.insetLeft)
+                .padding(.trailing, EditorStyle.insetRight)
+                .padding(.top, EditorStyle.insetTop + 54)
+                .padding(.bottom, EditorStyle.insetBottom)
+                .textSelection(.disabled)
+        }
+        .background(Color(.systemBackground))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { value in
+                    if value.translation.height < -50 {
+                        onDismiss()
+                    }
+                }
+        )
     }
 }
