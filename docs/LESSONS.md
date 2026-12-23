@@ -325,6 +325,27 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ---
 
+### 35. 用户说「取消历史页面、回到首页只留一页」→ 历史记录改成「正文上方的只读前缀」
+- 用户原话：取消历史页面，只保留首页；保留 2~3 条历史；在首页往下滑，历史直接从首页上方滑出（像一份长文档里把第一段藏起来、露出第二段第三段）；滑出时有震动、由浅变深；滑出后历史与最新记录都在首页上、历史顶到最上面。
+- 实现：**同一个 `UITextView`** 把历史块排在正文前面（`history.map { $0 + "\n\n" }.joined() + text`），前缀只读 + 淡一档颜色，初始 `contentOffset.y = bodyTopOffset`（正文满屏，历史藏在上面）。往下拉就是普通滚动，露出多少实时可见（没有转场动画＝最自然的「长文档」感）。
+- `scrollViewDidScroll`：露出 ≥ 60pt 给 `.light`；`scrollViewDidEndDragging`：露出 ≥ 历史高度 45% → 吸附历史顶部（`-inset.top`）+ `.rigid`，否则弹回正文顶部。用 `dragStartedAtBodyTop`（起手点距正文顶部 < 4pt）防止长文滚动误触。
+- 只读前缀的保护：`shouldChangeTextIn` 拒绝 `range.location < prefixLength` 的任何编辑；`textViewDidChange` 只取前缀之后的部分写回 `store.text`；**输入过程中不要重套 textStorage 属性**（打断中文输入法组合态）。
+- 教训：不要用 SwiftUI 两页 + 转场来「模拟」长文档——用户要的是历史与正文**在同一页上**；`UITextView` 的前缀天然满足「往上滑就是历史」。
+- 历史存储：`NoteStore.history: [String]` 最多 3 条，`history.txt` 用 `\u{1F}` 拼接；旧单条文件启动时兼容读成 1 条。
+
+### 36. 系统原生 sheet 里，`UIScrollView` 的纵向滑动会被 sheet 的拖动抢走
+- 现象：大爆炸弹窗改成 `UISheetPresentationController` 后，横向划选正常，但词块区**上下滑不动**（纵向 drag 被系统 sheet 的「下拉收面板 / 上拉扩展」接管）。
+- 根因：sheet 的 pan 手势与 scrollView 的 `panGestureRecognizer` 竞争；`shouldRecognizeSimultaneouslyWith` 返回 true 只是「允许同时」，并没有让 scrollView 优先。
+- 解法：`scrollView.panGestureRecognizer.delegate = self`，并实现
+  `gestureRecognizer(_:shouldBeRequiredToFailBy:)`：`gestureRecognizer === scrollView.panGestureRecognizer && other !== selectGesture` 返回 true——让系统 sheet 的 pan 要求 scrollView 先失败；`shouldRecognizeSimultaneouslyWith` 只在 `select` 与 `scrollView.pan` 之间返回 true（保持横向划选并发），其余返回 false。滚到底后 `UIScrollView` 会自己把手势交还 sheet，无需额外处理。
+- 教训：系统 sheet + 内部 UIScrollView 的手势冲突，先想「谁应该先失败」（`shouldBeRequiredToFailBy`），别只调 `shouldRecognizeSimultaneouslyWith`。
+
+### 37. 用户在编译后又改需求 → 「除 X 外全部回退到上一版」要区分「回退的提交」与「保留的提交」
+- 上一版 = v2.5 build 7（commit `87c1ee5`）。本轮要求：除大爆炸弹窗（v2.7 原生 sheet）外，其余都回退到 v2.5（取消首页下拉预览、恢复 v2.5 的渐隐边缘）。
+- 做法：`git show 87c1ee5:<path> > <path>` 把 `RootView.swift`、`EditorView.swift`、`BigBang.swift` 还原到 v2.5；`BigBangSheet.swift` 保留当前（原生 sheet）；`NoteStore.swift` 在 v2.5 基础上改 `history`。
+- 回退之后必须重新适配：v2.5 的 `RootView` 调 `BigBangOverlay`/`bangPayload`/`BangAction`，而 `BigBangSheet.swift` 已是 `BigBangSheetController` + `BangAction` 已删 → 必须把 `RootView` 的大爆炸入口重新接到 `presentBigBang(chips:)`（`topViewController()` + `present`），否则编译必挂。
+- 教训：`git show old:file > file` 回退后，立刻 `grep -rn "旧类型名"` 找跨文件残留（本轮的 `BigBangOverlay`、`BangAction`、`isShowingHistory`、`previousText`）。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

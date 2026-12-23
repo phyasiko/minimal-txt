@@ -16,10 +16,10 @@ final class NoteStore: ObservableObject {
             if text != oldValue { scheduleSave() }
         }
     }
-    /// 历史页：只保留上一条内容，最多一条
-    @Published var previousText: String = "" {
+    /// 历史记录：最新的在前，最多保留 3 条（index 0 是上一次的当前页）
+    @Published var history: [String] = [] {
         didSet {
-            if previousText != oldValue { scheduleSave() }
+            if history != oldValue { scheduleSave() }
         }
     }
     @Published var toast: Toast?
@@ -27,8 +27,6 @@ final class NoteStore: ObservableObject {
     @Published var scrollTopToken: Int = 0
     /// 主动插入选词后滚到底部
     @Published var scrollBottomToken: Int = 0
-    /// 是否停留在历史页
-    @Published var isShowingHistory = false
 
     weak var textView: UITextView?
 
@@ -60,12 +58,18 @@ final class NoteStore: ObservableObject {
 
         // 先读旧内容，再把它留一份快照；顺序反了会把新内容当成旧版留档。
         let saved = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
-        let savedHistory = (try? String(contentsOf: historyURL, encoding: .utf8)) ?? ""
+        let savedHistoryFile = (try? String(contentsOf: historyURL, encoding: .utf8)) ?? ""
         rotateSnapshot()
 
         let migrated = Self.migrateIfNeeded(saved)
         text = migrated.current
-        previousText = savedHistory.isEmpty ? migrated.previous : savedHistory
+        // 旧版单条 history.txt 升级为多条历史（新格式存 "\u{1F}" 分隔的多条）
+        let loadedHistory = Self.decodeHistoryFile(savedHistoryFile)
+        if !loadedHistory.isEmpty {
+            history = loadedHistory
+        } else if !migrated.previous.isEmpty {
+            history = [migrated.previous]
+        }
 
         JiebaTokenizer.shared.prepare()
     }
@@ -91,7 +95,18 @@ final class NoteStore: ObservableObject {
 
     func saveNow() {
         write(text, to: fileURL)
-        write(previousText, to: historyURL)
+        write(Self.encodeHistoryFile(history), to: historyURL)
+    }
+
+    /// 历史多条存储：用 \u{1F}（不可见分隔符）拼接，避免正文字符串里出现冲突
+    private static func encodeHistoryFile(_ items: [String]) -> String {
+        items.joined(separator: "\u{1F}")
+    }
+
+    private static func decodeHistoryFile(_ raw: String) -> [String] {
+        guard !raw.isEmpty else { return [] }
+        // 旧格式（单条、无分隔符）也按 1 条读出
+        return raw.components(separatedBy: "\u{1F}").filter { !$0.isEmpty }
     }
 
     private func write(_ content: String, to url: URL) {
@@ -161,12 +176,14 @@ final class NoteStore: ObservableObject {
         replaceCurrent(with: raw)
     }
 
-    /// 整页替换：旧当前页降为唯一历史页，新内容原文照录，不加时间戳、不追加。
+    /// 整页替换：旧当前页压入历史（最多 3 条），新内容原文照录，不加时间戳、不追加。
     private func replaceCurrent(with content: String) {
         let outgoing = text
         text = content
-        if !outgoing.isEmpty { previousText = outgoing }
-        isShowingHistory = false
+        if !outgoing.isEmpty {
+            history.insert(outgoing, at: 0)
+            if history.count > 3 { history = Array(history.prefix(3)) }
+        }
         scrollTopToken += 1
     }
 

@@ -293,6 +293,11 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         select.delegate = self
         scrollView.addGestureRecognizer(select)
         selectGesture = select
+
+        // 关键修复：系统 sheet 的「下拉收面板」手势会抢走词块的纵向滑动。
+        // 让 scrollView 自己的 pan 要求系统 sheet 的 pan 等它先失败（shouldBeRequiredToFailBy），
+        // 这样纵向拖动优先由词块区滚动；滚到底后 UIScrollView 会自动把多出来的手势交还给 sheet。
+        scrollView.panGestureRecognizer.delegate = self
     }
 
     // MARK: - 数据
@@ -461,8 +466,23 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 划选手势与系统滚动/系统 sheet 拖动并发：横向划 = 选词，纵向划 = 滚动或收面板，互不抢
-        true
+        // select（划选）与 scrollView 的滚动可以并发：横向划 = 选词，纵向划 = 滚动。
+        // 其余（尤其 scrollView.pan 与系统 sheet 的拖动 pan）不并发。
+        let a = gestureRecognizer
+        let b = otherGestureRecognizer
+        if (a === selectGesture && b === scrollView.panGestureRecognizer)
+            || (b === selectGesture && a === scrollView.panGestureRecognizer) {
+            return true
+        }
+        return false
+    }
+
+    /// 只有 scrollView 的滚动 pan 要求「系统 sheet 的拖动」先失败——
+    /// 这样纵向滑动先由词块区滚动处理；滚到底后 UIScrollView 会把手势交还 sheet。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === scrollView.panGestureRecognizer
+            && otherGestureRecognizer !== selectGesture
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -475,8 +495,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             return abs(t.x) >= abs(t.y)
         }
         if gestureRecognizer === scrollView.panGestureRecognizer {
-            // 滚动：只有纵向位移 > 横向才滚；纵向拖回列表底部时 UIScrollView 会把手势交给
-            // 系统 sheet 的拖动，面板跟手缩放——这是系统 sheet + UIScrollView 的原生行为
+            // 滚动：纵向位移 > 横向才滚；横向划选交给 selectGesture
             return abs(t.y) > abs(t.x)
         }
         return true

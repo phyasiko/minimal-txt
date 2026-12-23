@@ -12,7 +12,18 @@ enum EditorStyle {
 
     static let textInsets = UIEdgeInsets(top: insetTop, left: insetLeft, bottom: insetBottom, right: insetRight)
 
-    /// 历史页切换：Apple 推荐的交互式收尾弹簧，欠阻尼轻过冲（约 3.8%），Q 弹而不晃
+    /// 历史记录与正文之间的分隔（空行）
+    static let historySeparator = "\n\n"
+    /// 历史块文字颜色：比正文淡一档，一眼能分出「这是历史」
+    static let historyColor: UIColor = {
+        UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(white: 1, alpha: 0.55)
+                : UIColor(white: 0, alpha: 0.45)
+        }
+    }()
+
+    /// 历史记录滚动吸附/回弹用的弹簧（与系统下拉手感一致）
     static let pageSpring = Animation.interactiveSpring(response: 0.32, dampingFraction: 0.72, blendDuration: 0.20)
 
     /// 开启「减弱动态效果」时改用简短淡入淡出（Apple 无障碍准则：dissolve 替代 slide）
@@ -21,14 +32,9 @@ enum EditorStyle {
     }
 }
 
-/// 正文/历史页的文字视图：铺满整屏（含状态栏与底部横条区域），
+/// 正文文字视图：铺满整屏（含状态栏与底部横条区域），
 /// 用渐隐蒙版让文字在边缘「柔和淡出」，而不是被边界硬切成半行；
 /// 安全区改为手动计入 contentInset，保证首行仍在状态栏下方、末行在底部横条上方。
-///
-/// 为什么不用系统的 `UIScrollEdgeEffect`：iOS 26 的滚动边缘效果只在
-/// 「有固定栏（导航栏/Tab 栏）压住滚动内容」时才会渲染（Apple 文档描述为
-/// pinned controls 与滚动内容之间的过渡）。本 App 是无栏的纯文字页，
-/// 实测只会得到边界硬切，所以改用确定性更高的渐隐蒙版，观感对齐系统 soft 边缘。
 final class SoftEdgeTextView: UITextView {
     private let fadeLayer = CAGradientLayer()
 
@@ -54,7 +60,6 @@ final class SoftEdgeTextView: UITextView {
         layer.mask = fadeLayer
     }
 
-    /// 设备安全区（窗口级），兼容 SwiftUI 托管视图里 safeAreaInsets 为 0 的情况
     private var deviceInsets: UIEdgeInsets {
         let windowTop = window?.safeAreaInsets.top ?? 0
         let windowBottom = window?.safeAreaInsets.bottom ?? 0
@@ -70,8 +75,6 @@ final class SoftEdgeTextView: UITextView {
         let insets = deviceInsets
         let old = contentInset
         if abs(old.top - insets.top) > 0.5 || abs(old.bottom - insets.bottom) > 0.5 {
-            // 手动改 contentInset 不会自动挪 contentOffset：原本停在顶部就把偏移一起对齐，
-            // 否则首行会被顶进状态栏里（看起来像丢字）
             let wasAtTop = contentOffset.y <= -old.top + 1
             contentInset = insets
             if wasAtTop { contentOffset.y = -insets.top }
@@ -90,18 +93,13 @@ final class SoftEdgeTextView: UITextView {
         setNeedsLayout()
     }
 
-    /// 滚动会改 bounds.origin；用 bounds 当蒙版 frame 抵消位移，把渐隐区钉在可视边缘
     override var contentOffset: CGPoint {
         didSet {
             if oldValue != contentOffset { updateFadeLayer() }
         }
     }
 
-    /// 渐隐蒙版：
-    /// - 顶部：状态栏区域（insets.top 起 14pt 内）逐步透明，文字「淡入」到正文；
-    /// - 正文区：完全不透明，文字清晰；
-    /// - 底部：安全区（底部横条）上方 18pt 起逐步透明，文字「淡出」到横条。
-    /// 用 bounds 当蒙版 frame，滚动时随之移动，等效于把渐隐区钉在可视边缘。
+    /// 渐隐蒙版：顶部状态栏区域与底部横条上方各留一段渐隐，中间完全清晰。
     private func updateFadeLayer() {
         let size = bounds.size
         guard size.height > 1 else { return }
@@ -122,10 +120,18 @@ struct EditorView: UIViewRepresentable {
     let onBigBang: (String) -> Void
     let onSaveToFolder: () -> Void
     let onCopyAll: () -> Void
-    /// 交互式下拉：首页可被拉下的位移（0（首页）~ 屏幕高度（历史页））
-    let onPullChange: (CGFloat) -> Void
-    /// 松手结算：位移 + 速度（pt/s，向下为正）
-    let onPullEnd: (CGFloat, CGFloat) -> Void
+
+    /// 历史块（排在正文前面的只读前缀）+ 正文，同一个 UITextView 里：
+    /// 往外滑（手指往下拉）就把上面的历史顶出来，像一份很长的文档里上面几段被藏在首页上方。
+    static func historyPrefix(_ history: [String]) -> String {
+        guard !history.isEmpty else { return "" }
+        // 每条历史后面跟一个分隔；最后一条后面额外留出段落间距
+        return history.map { $0 + EditorStyle.historySeparator }.joined()
+    }
+
+    static func fullText(history: [String], body: String) -> String {
+        historyPrefix(history) + body
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -138,19 +144,14 @@ struct EditorView: UIViewRepresentable {
         textView.textColor = .label
         textView.tintColor = UIColor(named: "AccentColor") ?? UIColor.systemBlue
         textView.font = EditorStyle.font
-        textView.text = store.text
-        context.coordinator.lastKnownText = store.text
 
         textView.isEditable = true
         textView.isSelectable = true
         textView.isScrollEnabled = true
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = false
-        // 安全区由 SoftEdgeTextView 手动计入 contentInset（首行落在状态栏下方、末行在横条上方），
-        // 不再让 UIKit 自动调整，避免与铺满整屏的布局叠加出错
         textView.contentInsetAdjustmentBehavior = .never
 
-        // 代码友好：关掉系统会“改掉你写的字”的那些开关
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
         textView.smartInsertDeleteType = .no
@@ -163,42 +164,26 @@ struct EditorView: UIViewRepresentable {
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true
 
-        // 系统的滚动边缘效果要有固定栏（导航栏/Tab 栏）压住内容才会渲染，本页没有栏，
-        // 这里明确关掉它，改由 SoftEdgeTextView 的渐隐蒙版做上下边缘的柔和过渡。
         if #available(iOS 26.0, *) {
             textView.topEdgeEffect.isHidden = true
             textView.bottomEdgeEffect.isHidden = true
         }
 
-        // 不注册自定义长按：任意位置长按会把光标跳到末尾，用户明确取消。
-        // 选字与菜单全部交回系统（原生「拷贝/剪切/粘贴/全选」），
-        // 我们只通过 UITextViewDelegate 的 editMenuForTextIn 追加「更多」子菜单。
         textView.inputAccessoryView = context.coordinator.makeAccessoryBar()
 
         store.textView = textView
+        context.coordinator.sync(to: textView, force: true)
+        context.coordinator.restAtBodyTop(textView, animated: false)
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.parent = self
-
-        // 只有外部改动了正文（收录剪贴板 / 导入 / 大爆炸插入）才回灌，
-        // 否则每敲一个字都会重设 text、丢光标位置。
-        if context.coordinator.lastKnownText != store.text, textView.text != store.text {
-            let selection = textView.selectedRange
-            textView.text = store.text
-            let length = (store.text as NSString).length
-            let location = min(selection.location, length)
-            let selLength = min(selection.length, length - location)
-            textView.selectedRange = NSRange(location: location, length: selLength)
-            context.coordinator.lastKnownText = store.text
-        }
+        context.coordinator.sync(to: textView, force: false)
 
         if context.coordinator.lastScrollTopToken != store.scrollTopToken {
             context.coordinator.lastScrollTopToken = store.scrollTopToken
-            // 顶部停在 contentInset 之上，不是 0（0 会把首行顶进状态栏）
-            let topOffset = CGPoint(x: 0, y: -textView.adjustedContentInset.top)
-            textView.setContentOffset(topOffset, animated: false)
+            context.coordinator.restAtBodyTop(textView, animated: false)
         }
         if context.coordinator.lastScrollBottomToken != store.scrollBottomToken {
             context.coordinator.lastScrollBottomToken = store.scrollBottomToken
@@ -212,28 +197,110 @@ struct EditorView: UIViewRepresentable {
         var parent: EditorView
         var lastScrollTopToken = 0
         var lastScrollBottomToken = 0
-        var lastKnownText: String = ""
-        /// 本次下拉是否已由手势那侧给过 rigid 震动（RootView 据此去重，避免一次切换震两下）
-        var didFireHistoryHaptic = false
-        /// 交互式下拉：首页被拉下时把位移实时报给外层（下面历史页跟着露出来）
-        private var pullStartOverscroll: CGFloat?
-        /// 拉到一半时的轻震（提示可以松手落到历史页）
-        private var didArmPullFeedback = false
+        /// 上次同步时的正文（不含历史块）
+        var lastKnownBody: String = ""
+        /// 上次同步时的历史
+        var lastKnownHistory: [String] = []
+        /// 外层传给编辑器的额外属性：目前不用
+        var lastKnownPrefixLength: Int = 0
+
         private let lightFeedback = UIImpactFeedbackGenerator(style: .light)
-        /// HIG：rigid 是「刚性元素卡入位」的干脆碰撞，比 medium 更利落、又不过重
         private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
+        private var didArmHistoryFeedback = false
 
         init(_ parent: EditorView) {
             self.parent = parent
         }
 
-        func textViewDidChange(_ textView: UITextView) {
-            lastKnownText = textView.text
-            parent.store.text = textView.text
+        // MARK: - 同步文本（历史块 + 正文）
+
+        /// 把 store 的 (history, text) 同步进 textView：前缀只读，正文可编辑。
+        func sync(to textView: UITextView, force: Bool) {
+            let history = parent.store.history
+            let body = parent.store.text
+            let historyChanged = history != lastKnownHistory
+            let bodyChanged = lastKnownBody != body
+            guard force || historyChanged || bodyChanged else { return }
+
+            let full = EditorView.fullText(history: history, body: body)
+            let prefixLength = (EditorView.historyPrefix(history) as NSString).length
+            let current = textView.text ?? ""
+
+            if current != full {
+                let selected = textView.selectedRange
+                // 保留正文中的光标位置：按「相对正文」的偏移换算
+                let bodyOffset = max(0, selected.location - lastKnownPrefixLength)
+                let bodySelection = max(0, min(selected.length, (full as NSString).length - prefixLength))
+                textView.text = full
+                let newLoc = min(prefixLength + bodyOffset, (full as NSString).length)
+                let newLen = min(bodySelection, (full as NSString).length - newLoc)
+                textView.selectedRange = NSRange(location: newLoc, length: newLen)
+            }
+            lastKnownBody = body
+            lastKnownHistory = history
+            lastKnownPrefixLength = prefixLength
+            applyHistoryAttributes(to: textView)
         }
 
-        private func overscroll(in scrollView: UIScrollView) -> CGFloat {
-            -scrollView.adjustedContentInset.top - scrollView.contentOffset.y
+        /// 历史块：淡一档的颜色；正文：默认色
+        private func applyHistoryAttributes(to textView: UITextView) {
+            let prefixLength = lastKnownPrefixLength
+            let total = textView.textStorage.length
+            guard total > 0 else { return }
+            let bodyRange = NSRange(location: min(prefixLength, total), length: max(0, total - prefixLength))
+            if prefixLength > 0 {
+                textView.textStorage.addAttribute(.foregroundColor,
+                                                  value: EditorStyle.historyColor,
+                                                  range: NSRange(location: 0, length: prefixLength))
+            }
+            if bodyRange.length > 0 {
+                textView.textStorage.addAttribute(.foregroundColor,
+                                                  value: UIColor.label,
+                                                  range: bodyRange)
+            }
+        }
+
+        /// 正文顶部对应的 contentOffset.y：历史块高度（含其末尾间距）
+        private func bodyTopOffset(in textView: UITextView) -> CGFloat {
+            let prefixLength = lastKnownPrefixLength
+            guard prefixLength > 0 else { return -textView.adjustedContentInset.top }
+            let range = NSRange(location: 0, length: min(prefixLength, textView.textStorage.length))
+            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer)
+            return rect.height + textView.textContainerInset.top - textView.adjustedContentInset.top
+        }
+
+        /// 回到「正文满屏、历史藏在上面」的位置
+        func restAtBodyTop(_ textView: UITextView, animated: Bool) {
+            let y = bodyTopOffset(in: textView)
+            textView.setContentOffset(CGPoint(x: 0, y: max(y, -textView.adjustedContentInset.top)), animated: animated)
+        }
+
+        // MARK: - 输入（历史块只读）
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            // 任何触碰历史块的编辑都拒绝
+            if range.location < lastKnownPrefixLength { return false }
+            return true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let full = textView.text ?? ""
+            let ns = full as NSString
+            let start = min(lastKnownPrefixLength, ns.length)
+            lastKnownBody = ns.substring(from: start)
+            parent.store.text = lastKnownBody
+            // 注意：不在输入过程中重套 textStorage 属性——那会打断中文输入法的组合态
+            // （marked text 被重置）。历史块颜色只在「历史内容变化」时由 sync 统一刷新。
+        }
+
+        // MARK: - 下拉出历史：历史块排在正文上方，往下拉（内容往下走）就把它顶出来
+
+        /// 已经往下拉出多少历史（pt）：0 = 正文满屏、历史全藏着；
+        /// 正数 = 历史块从上面露出了多少。
+        private func revealedHistory(in scrollView: UIScrollView) -> CGFloat {
+            guard let textView = scrollView as? UITextView else { return 0 }
+            return max(0, bodyTopOffset(in: textView) - scrollView.contentOffset.y)
         }
 
         private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
@@ -242,51 +309,47 @@ struct EditorView: UIViewRepresentable {
             generator.impactOccurred()
         }
 
+        private var dragStartedAtBodyTop = true
+
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            guard !parent.store.isShowingHistory, !parent.store.previousText.isEmpty else { return }
-            pullStartOverscroll = nil
-            didArmPullFeedback = false
+            didArmHistoryFeedback = false
             rigidFeedback.prepare()
+            // 只有在正文顶部附近起手，才允许「下拉出历史」
+            if let textView = scrollView as? UITextView {
+                dragStartedAtBodyTop = abs(scrollView.contentOffset.y - bodyTopOffset(in: textView)) < 4
+            }
         }
 
-        /// 交互式下拉：首页被往下拉时，把「要露出的高度」实时报给外层，
-        /// 下面的历史页跟着被露出来（实时预览）；拉过一半给一次轻震。
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            let store = parent.store
-            guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
-
-            let over = overscroll(in: scrollView)
-            if pullStartOverscroll == nil, over > 0 { pullStartOverscroll = over }
-
-            // 橡皮筋会压缩位移：按「当前过冲 - 起始过冲」放大 3 倍换算成手指位移，
-            // 这样拉一段就能看到历史页，而不是拉到手指发酸才露出一点。
-            let base = pullStartOverscroll ?? 0
-            let pull = max(0, over - base) * 3
-            parent.onPullChange(pull)
-
-            if !didArmPullFeedback, pull >= (UIScreen.main.bounds.height * 0.2) {
-                didArmPullFeedback = true
+            guard !parent.store.history.isEmpty, dragStartedAtBodyTop else { return }
+            let shown = revealedHistory(in: scrollView)
+            // 拉过一小段给一次轻震（提示「可以松手了」）
+            if !didArmHistoryFeedback, shown >= 60 {
+                didArmHistoryFeedback = true
                 haptic(.light)
             }
         }
 
-        /// 松手结算：把「位移 + 速度」交给外层决定落历史页还是弹回。
-        /// 速度用 scrollView 的 pan 手势速度（向下为正），与系统 sheet 的 dismiss 判定一致。
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            let store = parent.store
-            guard !store.isShowingHistory, !store.previousText.isEmpty else { return }
+            guard !parent.store.history.isEmpty, dragStartedAtBodyTop else { return }
+            guard let textView = scrollView as? UITextView else { return }
+            let shown = revealedHistory(in: scrollView)
+            let prefixLength = lastKnownPrefixLength
+            let range = NSRange(location: 0, length: min(prefixLength, textView.textStorage.length))
+            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let historyHeight = textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer).height
+            let expanded = shown >= historyHeight * 0.45
 
-            let over = overscroll(in: scrollView)
-            let base = pullStartOverscroll ?? 0
-            let pull = max(0, over - base) * 3
-            let velocity = scrollView.panGestureRecognizer.velocity(in: scrollView).y
-
-            pullStartOverscroll = nil
-            didArmPullFeedback = false
-
-            // 松手后总是要「结算」：拉得不够就弹回首页（外层动画走弹簧），
-            // 拉够了就吸附到历史页。橡皮筋回弹不会走 didEndDecelerating，所以在这里一次决断。
-            parent.onPullEnd(pull, velocity)
+            if expanded {
+                haptic(.rigid)
+            }
+            didArmHistoryFeedback = false
+            // 松手吸附：拉过 ~45% → 停在历史块顶部（完全露出历史）；否则弹回正文顶部
+            let target: CGFloat = expanded ? -scrollView.adjustedContentInset.top : bodyTopOffset(in: textView)
+            let animation = EditorStyle.pageAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)
+            withAnimation(animation) {
+                textView.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+            }
         }
 
         // MARK: - 键盘上方工具栏（三个胶囊，与系统键盘同款材质）
@@ -299,8 +362,6 @@ struct EditorView: UIViewRepresentable {
             bar.autoresizingMask = [.flexibleWidth]
             bar.allowsSelfSizing = true
 
-            // 工具栏内容交给 SwiftUI：胶囊用系统材质（ultraThinMaterial / glassEffect），
-            // 外观与键盘同族，深浅色自动适配
             let actions = KeyboardBarActions(
                 copy: { [weak self] in self?.parent.onCopyAll() },
                 bigBang: { [weak self] in self?.parent.onBigBang("") },
@@ -320,20 +381,19 @@ struct EditorView: UIViewRepresentable {
             return bar
         }
 
-        /// 用实例属性做关联 key 的地址：Swift 不允许对 `static var` 做 `&`（inout），
-        /// 之前写成 `&Coordinator.hostKey` 会编译报错。
         private var hostKey: UInt8 = 0
 
         // MARK: - 菜单（系统原生 + 「更多」子菜单）
 
-        /// 系统编辑菜单的扩展入口：只把「更多」塞进 suggestedActions 之后，
-        /// 基础项（拷贝/剪切/粘贴/全选）和系统行为完全原生。
         func textView(
             _ textView: UITextView,
             editMenuForTextIn range: NSRange,
             suggestedActions: [UIMenuElement]
         ) -> UIMenu? {
-            _ = range
+            // 历史块范围内不提供「大爆炸 / 存到文件夹」
+            if range.location < lastKnownPrefixLength {
+                return UIMenu(children: suggestedActions)
+            }
             let bang = UIAction(title: "大爆炸", image: UIImage(systemName: "sparkles")) { [weak self] _ in
                 self?.parent.onBigBang("")
             }
@@ -343,6 +403,5 @@ struct EditorView: UIViewRepresentable {
             let extras = UIMenu(title: "更多", children: [bang, folder])
             return UIMenu(children: suggestedActions + [extras])
         }
-
     }
 }
