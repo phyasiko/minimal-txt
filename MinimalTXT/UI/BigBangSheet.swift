@@ -417,7 +417,7 @@ final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
     /// 点按手势：tap 本身与 pan 不冲突，但保守起见一并放行。
     weak var allowedTap: UIGestureRecognizer?
 
-    init() {
+    override init() {
         super.init()
         pan.maximumNumberOfTouches = 1
         pan.cancelsTouchesInView = false
