@@ -1,6 +1,6 @@
 # 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.6（build 8）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.7（build 9）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -90,6 +90,12 @@ MinimalTXTApp
   标点单独成块，空白跳过，emoji 原样保留；
 - 线程：`prepare()` 在后台队列预热；`cut()` 走同一个串行队列 `sync`，一次只做一件事；
 - 上限：`openBigBang` 截断 1500 字，避免一次炸太长导致卡顿。
+- 弹窗：`BigBangSheetController`（`UIViewController`）承载 SwiftUI 内容 + `ChipBoardView`，由 `RootView` 通过 `present(controller, animated: true)` 弹出系统原生 `UISheetPresentationController`：
+  - `detents = [自定义 medium(0.52), 自定义 large(maximumDetentValue - 44)]`，默认半屏；
+  - `largestUndimmedDetentIdentifier = medium`：半屏不变暗、透出原文，拉大到全屏才变暗；
+  - `prefersGrabberVisible = true`（系统横条，点按切档位、拖动跟手）、`preferredCornerRadius = 34`、`prefersScrollingExpandsWhenScrolledToEdge = false`；
+  - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩。
+  - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`。
 
 ## 8. 自检：容易出错的地方
 

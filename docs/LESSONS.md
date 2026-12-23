@@ -247,6 +247,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - `rebuildChipViews()` 重建了 label 却没设颜色 → 第一次渲染词块全无样式；`configure` 里 rebuild 之后要**无条件** `applyPickedStyles()`。
 - `setNeedsLayout` 之后 `layoutSubviews` 的 guard 若只看 `width`，bottomInset 变了会被提前 return → 把 bottomInset 也纳入判据。
 
+
+### 31. 用户要「苹果原生感」的面板 → 别自绘，直接用 `UISheetPresentationController`
+- 用户发来「文件」App 半屏卡片视频，明确要「直接调用苹果的原生设计」：自绘 `BigBangOverlay`（`ultraThinMaterial` 面板 + DragGesture 只挂 grabber）再怎么调也做不出系统的惯性、橡胶带、背景缩放变暗、grabber 点按切档位。
+- 做法：`UIViewController` 持有 `UIHostingController` 作为内容，`modalPresentationStyle = .pageSheet`，在 init 里配置 `sheetPresentationController`：
+  - `detents = [.custom(0.52), .custom(maximumDetentValue - 44)]`（避免 `.medium` 固定 50% 不留顶部安全区）；
+  - `selectedDetentIdentifier = medium.identifier`、`largestUndimmedDetentIdentifier = medium.identifier`（半屏不变暗）；
+  - `prefersGrabberVisible = true`、`preferredCornerRadius = 34`、`prefersScrollingExpandsWhenScrolledToEdge = false`。
+- 自绘 grabber / 背景遮罩 / 拖动 offset 全部删除，别和系统 sheet 叠两层。
+- 弹窗入口从 `.overlay` 改为 `host.present(controller, animated: true)`，`host` 用 `connectedScenes → keyWindow → 最上层 presentedViewController` 取；关闭用 `presentationControllerDidDismiss` 与 `dismiss(animated:completion:)` 双保险清 `bangController`。
+- 词块区仍保留 UIKit（`ChipBoardView`）：横向划选 vs 纵向滚动的方向分工没变；纵向拖到列表底后 `UIScrollView` 会把手势交给系统 sheet 收缩，这是原生行为。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

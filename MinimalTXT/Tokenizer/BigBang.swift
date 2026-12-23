@@ -11,11 +11,6 @@ struct BangPayload: Identifiable {
     let chips: [BangChip]
 }
 
-enum BangAction {
-    case copy(String)
-    case insert(String)
-}
-
 enum BigBang {
     private static let punctuation: Set<Character> = Set(
         "，。！？；：、（）【】《》〈〉「」『』…—·,.!?;:()[]{}<>\"'“”‘’"

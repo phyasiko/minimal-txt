@@ -13,7 +13,8 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var inbox = ImportInbox.shared
 
-    @State private var bangPayload: BangPayload?
+    /// 大爆炸弹窗（系统原生 sheet）已 present 时持有它，防止重复弹出
+    @State private var bangController: BigBangSheetController?
     @State private var isExporting: Bool = false
     @State private var exportContent: ExportDocument?
     /// 等键盘收完再弹文件选择器：键盘工具栏的按钮点下瞬间键盘会开始收，
@@ -136,25 +137,6 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? Animation.easeInOut(duration: 0.20) : .easeOut(duration: 0.22), value: store.toast)
-        // 大爆炸：自定义底部面板（不用系统 sheet）。
-        // 系统 sheet 在内容任意位置拖动都会触发升降/下滑，误触严重；
-        // 这里只让顶部横条响应拖动，内容区只负责滚动与点选词块。
-        // 用 ZStack 顶层铺满，不让面板跟着安全区缩进（要盖到屏幕底边与顶部圆角）。
-        .overlay {
-            ZStack {
-                if let payload = bangPayload {
-                    BigBangOverlay(
-                        payload: payload,
-                        onAction: { action in handleBangAction(action) },
-                        onClose: { closeBigBang() }
-                    )
-                    .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
-            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: 0.22), value: bangPayload != nil)
-        }
         .fileExporter(
             isPresented: $isExporting,
             document: exportContent,
@@ -224,9 +206,35 @@ struct RootView: View {
         let clipped = String(store.text.prefix(1500))
         let chips = BigBang.explode(clipped)
         guard !chips.isEmpty else { return }
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: 0.22)) {
-            bangPayload = BangPayload(chips: chips)
+        presentBigBang(chips: chips)
+    }
+
+    /// 用系统原生 sheet（`UISheetPresentationController`）弹出大爆炸：
+    /// 跟手拖动、惯性、吸附、圆角、grabber、背景缩放变暗都由系统实现。
+    private func presentBigBang(chips: [BangChip]) {
+        guard bangController == nil, let host = topViewController() else { return }
+        let controller = BigBangSheetController(chips: chips)
+        controller.onCopyDone = { value in
+            store.copyToPasteboard(value)
         }
+        controller.onDismissed = { [weak controller] in
+            if bangController === controller { bangController = nil }
+        }
+        controller.presentationController?.delegate = self
+        bangController = controller
+        host.present(controller, animated: true)
+    }
+
+    /// 当前最上层的可 present 控制器（大爆炸可能从编辑页或历史页弹出）
+    private func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        guard let root = window?.rootViewController else { return nil }
+        var top = root
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
     }
 
     /// 从历史页返回首页的唯一入口（上拉松手 / 轻点）：震一下 + 弹簧回弹。
@@ -261,19 +269,9 @@ struct RootView: View {
         }
     }
 
-    private func closeBigBang() {
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .easeIn(duration: 0.18)) {
-            bangPayload = nil
-        }
-    }
-
-    private func handleBangAction(_ action: BangAction) {
-        switch action {
-        case .copy(let value):
-            store.copyToPasteboard(value)
-        case .insert(let value):
-            store.insertInline(value)
-        }
+    /// 弹窗被系统手势下滑关闭时（或外部调用 dismiss）同步清理状态
+    private func clearBigBang() {
+        bangController = nil
     }
 
     // MARK: - 保存到文件（系统原生 fileExporter）
@@ -292,6 +290,14 @@ struct RootView: View {
         guard exportContent == nil, !isExporting else { return }
         exportContent = ExportDocument(text: store.text)
         isExporting = true
+    }
+}
+
+extension RootView: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if presentationController.presentedViewController is BigBangSheetController {
+            clearBigBang()
+        }
     }
 }
 

@@ -1,21 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// 大爆炸底部面板。
+/// 大爆炸内容：嵌在系统原生 `UISheetPresentationController` 里。
 ///
-/// 不用系统 `.sheet`：系统 sheet 在内容任意位置上下拖动都会升降/下滑，选词时极易误触。
-/// 这里只让顶部「横条」响应拖动：上拉展开、下拉收起、拉过阈值关闭；
-/// 内容区只负责滚动和点选词块，拖它不会移动面板。
-struct BigBangOverlay: View {
+/// 面板的拖动、吸附、圆角、grabber、背景缩放变暗全部由系统提供（和「文件」App 的弹窗一致）。
+/// 这里只负责内容：标题栏 + 词块区（点按/划动逐词选中、细滚动条）。
+struct BigBangSheetContent: View {
     let payload: BangPayload
-    let onAction: (BangAction) -> Void
-    let onClose: () -> Void
+    let onCopy: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picked: Set<Int> = []
-    @State private var isExpanded = false
-    /// 面板拖动只在松手时结算（detent 语义）；拖动期间只改 offset，不动布局。
-    @State private var dragTranslation: CGFloat = 0
     @State private var scrollOffset: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var indicatorVisible = false
@@ -29,124 +24,15 @@ struct BigBangOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let screenHeight = proxy.size.height
-            let insets = proxy.safeAreaInsets
-            let fallbackBottom: CGFloat = insets.bottom > 0 ? insets.bottom : 34
-            let mediumHeight = screenHeight * 0.52
-            let largeHeight = screenHeight * 0.90
-            let restHeight = isExpanded ? largeHeight : mediumHeight
-
-            ZStack(alignment: .bottom) {
-                Color.black
-                    .opacity(0.22 * (1 - min(max(dragTranslation, 0) / 400, 0.7)))
-                    .contentShape(Rectangle())
-                    .onTapGesture { onClose() }
-
-                panel(bottomInset: fallbackBottom)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: restHeight, alignment: .top)
-                    .background(
-                        .ultraThinMaterial,
-                        in: UnevenRoundedRectangle(
-                            topLeadingRadius: 34,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 34,
-                            style: .continuous
-                        )
-                    )
-                    .clipShape(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 34,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 34,
-                            style: .continuous
-                        )
-                    )
-                    .offset(y: dragTranslation)
-            }
+        VStack(spacing: 0) {
+            header
+            chipBoard
         }
-        .ignoresSafeArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(.systemBackground))
         .onDisappear {
             hideIndicatorTask?.cancel()
         }
-    }
-
-    // MARK: - 面板
-
-    private func panel(bottomInset: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            grabber
-            header
-            chipBoard(bottomInset: bottomInset)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .clipped()
-    }
-
-    /// 顶部横条：整块面板**唯一**可拖动的位置。
-    /// 规格对齐系统 sheet 的 grabber：36×5pt 圆角胶囊、次级标签色，触摸热区 44pt 高。
-    /// 符合 HIG：可缩放面板必须提供 grabber，且点一下它在 detent 之间切换、
-    /// 拖它跟手缩放，VoiceOver 也能操作。
-    private var grabber: some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(Color(.tertiaryLabel).opacity(0.55))
-                .frame(width: 36, height: 5)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("调整高度")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityValue(isExpanded ? "已展开" : "半屏")
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                .onChanged { value in
-                    dragTranslation = value.translation.height
-                }
-                .onEnded { value in
-                    let drag = value.translation.height
-                    let predicted = value.predictedEndTranslation.height
-                    let animation: Animation = reduceMotion
-                        ? .easeInOut(duration: 0.15)
-                        : .spring(response: 0.38, dampingFraction: 0.86)
-
-                    // 一次点按（几乎没位移）：按 HIG 在 detents 之间切换，不关闭
-                    if abs(drag) < 6 && abs(predicted) < 6 {
-                        withAnimation(animation) {
-                            isExpanded.toggle()
-                            dragTranslation = 0
-                        }
-                        return
-                    }
-
-                    if isExpanded {
-                        if drag > 220 || predicted > 420 {
-                            withAnimation(animation) { dragTranslation = 0 }
-                            onClose()
-                        } else {
-                            withAnimation(animation) {
-                                if drag > 60 { isExpanded = false }
-                                dragTranslation = 0
-                            }
-                        }
-                    } else {
-                        if drag > 140 || predicted > 300 {
-                            withAnimation(animation) { dragTranslation = 0 }
-                            onClose()
-                        } else {
-                            withAnimation(animation) {
-                                if drag < -60 || predicted < -140 { isExpanded = true }
-                                dragTranslation = 0
-                            }
-                        }
-                    }
-                }
-        )
     }
 
     private var header: some View {
@@ -158,8 +44,7 @@ struct BigBangOverlay: View {
             Spacer()
 
             Button {
-                onAction(.copy(selectedText))
-                onClose()
+                onCopy(selectedText)
             } label: {
                 Text("复制")
                     .font(.system(size: 15, weight: .medium))
@@ -170,17 +55,15 @@ struct BigBangOverlay: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 6)
-        .padding(.bottom, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
     }
 
-    /// 词块区：用一个原生 UIScrollView + FlowLayout 承载词块，
-    /// 自己实现「点按/划动逐词选中」，不再让系统滚动手势抢走横向划选。
-    private func chipBoard(bottomInset: CGFloat) -> some View {
+    /// 词块区：原生 UIScrollView + 自加手势，实现「点按选中 / 横向划动逐词选中」。
+    private var chipBoard: some View {
         ChipBoardViewRepresentable(
             chips: payload.chips,
             picked: picked,
-            bottomInset: bottomInset,
             onToggle: { id in
                 if picked.contains(id) {
                     picked.remove(id)
@@ -209,7 +92,7 @@ struct BigBangOverlay: View {
         }
     }
 
-    /// 自绘细滚动条：比系统滚动条更细（3pt）、更短，滚动时才浮现，静止 0.6s 后淡出。
+    /// 自绘细滚动条：比系统滚动条更细（3pt），滚动时才浮现，静止 0.6s 后淡出。
     @ViewBuilder
     private func thinScrollIndicator(viewportHeight: CGFloat) -> some View {
         let scrollable = contentHeight > viewportHeight + 1
@@ -243,17 +126,93 @@ struct BigBangOverlay: View {
     }
 }
 
+// MARK: - 系统原生 sheet 承载
+
+/// 大爆炸弹窗：用系统 `UISheetPresentationController`（与「文件」App 同款原生 sheet）。
+/// - 默认半屏（`.medium`），可上拉到接近全屏（自定义 large，留出顶部安全区）；
+/// - 半屏时背景不变暗、可透出原文；到全屏才变暗；
+/// - 自带系统 grabber：点按 / 拖动跟手、惯性、吸附、橡胶带全部由系统实现；
+/// - 背景缩放变暗、圆角、底部安全区适配也都由系统处理。
+final class BigBangSheetController: UIViewController {
+    /// 复制动作完成后关闭弹窗并交给外层（写剪贴板）。
+    var onCopyDone: ((String) -> Void)?
+    /// 弹窗关闭后通知外层清理状态
+    var onDismissed: (() -> Void)?
+
+    private let hosting: UIHostingController<BigBangSheetContent>
+
+    /// 半屏高度：略低于系统 `.medium` 的 50%，给顶部露出的原文多留一点。
+    private static let mediumFraction: CGFloat = 0.52
+
+    init(chips: [BangChip]) {
+        hosting = UIHostingController(
+            rootView: BigBangSheetContent(payload: BangPayload(chips: chips), onCopy: { _ in })
+        )
+        super.init(nibName: nil, bundle: nil)
+        hosting.view.backgroundColor = .clear
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(hosting)
+        view.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
+            hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        hosting.didMove(toParent: self)
+        hosting.rootView.onCopy = { [weak self] value in
+            guard let self else { return }
+            self.onCopyDone?(value)
+            self.dismiss(animated: true) { [weak self] in
+                self?.onDismissed?()
+            }
+        }
+        modalPresentationStyle = .pageSheet
+        configureSheet()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureSheet() {
+        guard let sheet = sheetPresentationController else { return }
+
+        // 高度解析：以 sheet 的「包含安全区的最大高度」为基准换算比例，
+        // 分辨率、分屏、旋转变化时系统会重新调用，得到对应高度。
+        // 注意：闭包返回 CGFloat?（可空），这里显式给出非可选值
+        let medium = UISheetPresentationController.Detent.custom(
+            identifier: .init("bigbang.medium")
+        ) { context -> CGFloat? in
+            (context.maximumDetentValue * Self.mediumFraction).rounded()
+        }
+        let large = UISheetPresentationController.Detent.custom(
+            identifier: .init("bigbang.large")
+        ) { context -> CGFloat? in
+            (context.maximumDetentValue - 44).rounded()
+        }
+
+        sheet.detents = [medium, large]
+        sheet.selectedDetentIdentifier = medium.identifier
+        // 半屏不变暗，原文仍可见；拉到全屏才变暗
+        sheet.largestUndimmedDetentIdentifier = medium.identifier
+        // 系统 grabber（横条）：点按切换档位、拖动跟手
+        sheet.prefersGrabberVisible = true
+        sheet.preferredCornerRadius = 34
+        // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
+        sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+    }
+}
+
 // MARK: - 词区块（UIScrollView 承载，点按/划动逐词选中）
 
 /// 词块的「大爆炸」区域：
-/// - 垂直滚动：`UIScrollView.panGestureRecognizer`；
+/// - 垂直滚动（内容超出时）：`UIScrollView.panGestureRecognizer`；
 /// - 选中：自己加一个 `UIPanGestureRecognizer`（`minimumNumberOfTouches = maximumNumberOfTouches = 1`），
 ///   位移取「起点 + translation」，水平位移超过 6pt 才进入划选，按下点直接命中词、划到哪选到哪；
 /// - 两个手势并发、互不抢：由 `gestureRecognizerShouldBegin` 按位移方向分工——横向划 = 选词，纵向划 = 滚动。
-///
-/// 为什么不用 SwiftUI `ScrollView + onTapGesture`：SwiftUI 的 `onTapGesture` 与
-/// 系统滚动共存时，一旦手指有位移就会被 `UIScrollView` 的 pan 判为滚动，点击取消、
-/// 横向划也变成滚动（用户反馈「只能单点，点着滑变成滚动」）。
+/// - 纵向拖「内容区」时，列表滚到底后由系统 sheet 接管（面板跟手收缩），和原生弹窗一致。
 final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -299,7 +258,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
-        scrollView.alwaysBounceVertical = true
+        scrollView.alwaysBounceVertical = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.delegate = self
         addSubview(scrollView)
@@ -320,9 +279,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             contentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
         ])
 
-        // 纵向滚动：系统 pan；横向划选交给 select 手势（见 gestureRecognizerShouldBegin）
-
-        // 选中：按下就定位到词，划动距离超过阈值后扩选，松手时按「最后一个划到的词」结算
+        // 选中：按下就定位到词，划动距离超过阈值后扩选
         let select = UIPanGestureRecognizer(target: self, action: #selector(handleSelect(_:)))
         select.minimumNumberOfTouches = 1
         select.maximumNumberOfTouches = 1
@@ -497,7 +454,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 划选手势与系统滚动 pan 并发：横向划 = 选词、纵向划 = 滚动，互不抢
+        // 划选手势与系统滚动/系统 sheet 拖动并发：横向划 = 选词，纵向划 = 滚动或收面板，互不抢
         true
     }
 
@@ -507,11 +464,12 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         let t = pan.translation(in: self)
 
         if gestureRecognizer === selectGesture {
-            // 划选：横向位移 >= 纵向才启动，纵向留给滚动
+            // 划选：横向位移 >= 纵向才启动，纵向留给滚动/收面板
             return abs(t.x) >= abs(t.y)
         }
         if gestureRecognizer === scrollView.panGestureRecognizer {
-            // 滚动：纵向位移 > 横向才滚动，否则把横向划选让给 selectGesture
+            // 滚动：只有纵向位移 > 横向才滚；纵向拖回列表底部时 UIScrollView 会把手势交给
+            // 系统 sheet 的拖动，面板跟手缩放——这是系统 sheet + UIScrollView 的原生行为
             return abs(t.y) > abs(t.x)
         }
         return true
@@ -526,14 +484,11 @@ extension ChipBoardView: UIScrollViewDelegate {
     }
 }
 
-
-
 // MARK: - SwiftUI 包装
 
 struct ChipBoardViewRepresentable: UIViewRepresentable {
     let chips: [BangChip]
     let picked: Set<Int>
-    let bottomInset: CGFloat
     let onToggle: (Int) -> Void
     let onScroll: (CGFloat, CGFloat) -> Void
 
@@ -547,6 +502,6 @@ struct ChipBoardViewRepresentable: UIViewRepresentable {
     func updateUIView(_ view: ChipBoardView, context: Context) {
         view.onToggle = onToggle
         view.onScroll = onScroll
-        view.configure(chips: chips, picked: picked, bottomInset: bottomInset)
+        view.configure(chips: chips, picked: picked, bottomInset: 0)
     }
 }
