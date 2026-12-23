@@ -292,6 +292,7 @@ struct EditorView: UIViewRepresentable {
         /// 长按：按住即选中落点下的词并弹菜单；不松手继续滑动则按原生手感扩选文字。
         /// 上一版长按后只落光标、不响应拖动，导致「按住 + 滑」完全选不了字。
         private var dragAnchor: UITextPosition?
+        private var pressStartPoint: CGPoint = .zero
         private var isDragSelecting = false
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -305,10 +306,11 @@ struct EditorView: UIViewRepresentable {
                 textView.becomeFirstResponder()
 
                 // 选中落点下的词（原生手感），记下拖动锚点
+                pressStartPoint = point
                 let position = textView.closestPosition(to: point) ?? textView.beginningOfDocument
                 var anchor = position
-                let word = textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .forward)
-                    ?? textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .backward)
+                let word = textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: UITextDirection.storage(.forward))
+                    ?? textView.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: UITextDirection.storage(.backward))
                 if let word {
                     textView.selectedTextRange = word
                     anchor = word.start
@@ -326,16 +328,20 @@ struct EditorView: UIViewRepresentable {
 
             case .changed:
                 guard let anchor = dragAnchor else { return }
-                let moved = abs(gesture.translation(in: textView).x) + abs(gesture.translation(in: textView).y)
+                // UILongPressGestureRecognizer 没有 translation，用起手点与当前点的位移
+                let moved = abs(point.x - pressStartPoint.x) + abs(point.y - pressStartPoint.y)
                 guard moved > 16 else { return }
                 if !isDragSelecting {
                     isDragSelecting = true
                     editMenuInteraction?.dismissMenu()
                 }
                 let current = textView.closestPosition(to: point) ?? anchor
-                let start = anchor.compare(current) == .orderedAscending ? anchor : current
-                let end = anchor.compare(current) == .orderedAscending ? current : anchor
-                if let range = textView.textRange(from: start, to: end) {
+                // 用 offset(from:to:) 判断前后（UITextPosition 没有 compare）
+                let forward = textView.offset(from: anchor, to: current) >= 0
+                let range = forward
+                    ? textView.textRange(from: anchor, to: current)
+                    : textView.textRange(from: current, to: anchor)
+                if let range {
                     textView.selectedTextRange = range
                 }
 
