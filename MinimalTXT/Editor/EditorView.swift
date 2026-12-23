@@ -96,6 +96,11 @@ final class SoftEdgeTextView: UITextView {
         }
     }
 
+    /// 渐隐蒙版：
+    /// - 顶部：状态栏区域（insets.top 起 14pt 内）逐步透明，文字「淡入」到正文；
+    /// - 正文区：完全不透明，文字清晰；
+    /// - 底部：安全区（底部横条）上方 18pt 起逐步透明，文字「淡出」到横条。
+    /// 用 bounds 当蒙版 frame，滚动时随之移动，等效于把渐隐区钉在可视边缘。
     private func updateFadeLayer() {
         let size = bounds.size
         guard size.height > 1 else { return }
@@ -103,9 +108,10 @@ final class SoftEdgeTextView: UITextView {
         CATransaction.setDisableActions(true)
         fadeLayer.frame = bounds
         let insets = deviceInsets
-        let topFadeEnd = min((insets.top + 14) / size.height, 0.45)
-        let bottomFadeStart = max((size.height - insets.bottom - 16) / size.height, 0.55)
-        fadeLayer.locations = [0, NSNumber(value: topFadeEnd), NSNumber(value: bottomFadeStart), 1]
+        let safe = max(insets.top, 1)
+        let topEnd = min((safe + 14) / size.height, 0.45)
+        let bottomStart = max((size.height - max(insets.bottom, 0) - 18) / size.height, 0.55)
+        fadeLayer.locations = [0, NSNumber(value: topEnd), NSNumber(value: bottomStart), 1]
         CATransaction.commit()
     }
 }
@@ -278,13 +284,22 @@ struct EditorView: UIViewRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            true
+            // 滚动时手指在动我们不参与；长按拖动选字期间不弹键盘/不让滚动抢
+            !(otherGestureRecognizer is UIPanGestureRecognizer && !isDragSelecting)
         }
 
         /// 让自定义长按优先于系统文本长按（系统那个只有命中文字才触发，还要求选字）。
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
+        /// 自定义长按是「按住 + 滑动」的组合手势，不能让滚动手势把它抢走
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             false
         }

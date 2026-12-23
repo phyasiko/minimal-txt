@@ -1,6 +1,6 @@
 # 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.3（build 5）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 2.4（build 6）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 

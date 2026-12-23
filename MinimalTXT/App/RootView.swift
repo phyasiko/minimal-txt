@@ -73,15 +73,21 @@ struct RootView: View {
         // 大爆炸：自定义底部面板（不用系统 sheet）。
         // 系统 sheet 在内容任意位置拖动都会触发升降/下滑，误触严重；
         // 这里只让顶部横条响应拖动，内容区只负责滚动与点选词块。
+        // 用 ZStack 顶层铺满，不让面板跟着安全区缩进（要盖到屏幕底边与顶部圆角）。
         .overlay {
-            if let payload = bangPayload {
-                BigBangOverlay(
-                    payload: payload,
-                    onAction: { action in handleBangAction(action) },
-                    onClose: { closeBigBang() }
-                )
-                .transition(.opacity)
+            ZStack {
+                if let payload = bangPayload {
+                    BigBangOverlay(
+                        payload: payload,
+                        onAction: { action in handleBangAction(action) },
+                        onClose: { closeBigBang() }
+                    )
+                    .transition(.opacity)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .easeOut(duration: 0.22), value: bangPayload != nil)
         }
         .fileExporter(
             isPresented: $isExporting,

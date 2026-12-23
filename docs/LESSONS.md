@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、只留一条历史、无按钮无导航栏。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.3 (build 5)`，显示名 `落纸`。
+当前版本 `2.4 (build 6)`，显示名 `落纸`。
 
 ---
 
@@ -190,6 +190,25 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - **根因**：SwiftUI `.sheet` 的 detent 拖动不接受「仅手柄」限制，内容区非滚动部分随便拖都会移动面板。
 - **准则**：需要严格限定拖动区域时，不用系统 sheet，自己写底部面板覆盖层：仅顶部 grabber 上加 `DragGesture`，内容区只负责滚动；`onClose` 只在拖过阈值时调用。
 - **滚动条**：系统滚动条粗细不可调，要细要自然就 `.scrollIndicators(.hidden)` 自绘 3pt Capsule，用 PreferenceKey 读 offset/contentHeight 算进度，静止 0.6s 后淡出。
+
+### 22. 用户连着说同一问题三次 ⇒ 先看「他用的是不是最新包」，别急着第 4 次改代码
+- **现象**：同一组问题被连续反馈三次，截图时间戳（18:36/18:37/18:55）跨过两次构建（18:51、19:07）。
+- **排查顺序**：① 最新 run 的 createdAt 与截图/反馈时间对比；② 本地 commit 与 `origin/main` 是否一致；③ `gh api contents` 对比关键文件 sha 是否等于本地 `git hash-object`。三项都指向「他装的是旧包」时，直接在回复里给出**当前最新包的版本号 + 构建时间 + 改了什么都**，并说明这些改动他还没在真机上看到过。
+- **准则**：连续反馈同一问题时，回复里第一句先写清「这是 vX.Y（build N，HH:mm 构建）」；不要用「我已经改了」含糊带过。
+
+### 22b. 主推的 iOS 26 特性可能「对当前页面不适用」
+- `UIScrollEdgeEffect` 只服务于「固定栏 + 滚动内容」之间的过渡；无栏纯滚动页要么不渲染，要么回归硬切。
+- 这类「文档说有、真机没用」的 API，判断标准是**能不能在没有该结构时退化**，而不是文档里有没有写。
+- 最终稳定方案：铺满整屏 + 手动 contentInset + CAGradientLayer 上下渐隐蒙版（`SoftEdgeTextView`），行为确定、不依赖系统版式。
+
+### 22c. 长按 + 拖动选字必须自己实现（系统手势被我覆盖了）
+- 自定义 `UILongPressGestureRecognizer` 一旦 `shouldBeRequiredToFailBy` 返回 false，系统那套「长按后拖动扩选」就完全失效。
+- 自己实现要点：`.began` 选词 + 记锚点；`.changed` 位移 > 16pt 才进入拖选；`textRange(from:to:)` 前先用 `offset(from:to:)` 判前后（`UITextPosition` 没有 `compare`，`UILongPressGestureRecognizer` 没有 `translation`）；`.ended` 再按选区弹菜单。
+- 手势并发：`shouldRecognizeSimultaneouslyWith` 对「滚动 pan」返回 false，避免拖动时被滚动抢走。
+
+### 22d. 覆盖层 `.overlay { ... }` 默认沿安全区，面板会「缩进」
+- 底部面板要实现「盖到屏幕底边 + 顶部圆角露出内容」必须 `.ignoresSafeArea()`，否则面板底边会被安全区抬高、圆角上沿也错位。
+- 出现/消失动画要在覆盖层容器上 `.animation(_:value:)`，只写 `.transition` 是看不见的。
 
 ## 六、新的提问给轮转后的自己
 
