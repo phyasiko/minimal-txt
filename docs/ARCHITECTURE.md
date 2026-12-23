@@ -1,6 +1,6 @@
 # 架构与自检（M0 · Apple 规范校准版 · v2.2）
 
-> 显示名「落纸」，版本 2.9（build 11）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.0（build 12）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -54,10 +54,10 @@ MinimalTXTApp
 > v2.8 起取消独立历史页。历史最多 3 条，直接排在同一个 `UITextView` 的正文上方，
 > 像一份很长的文档把上一段藏在首页上方：初始停在「正文顶部」，往下拉就把历史顶出来。
 
-- 结构：`textView.text = String(repeating: "\n", count: 12) + history.map { $0 + "\n\n" }.joined() + text`（开头 12 行空行是「虚空」留白，历史完全拉出后继续下拉才露出）；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），淡一档颜色（`EditorStyle.historyColor`），正文用默认色；
+- 结构：`textView.text = String(repeating: "\n", count: 12) + history.reversed().map { $0 + "\n\n" }.joined() + text`（开头 12 行空行是「虚空」留白，历史完全拉出后继续下拉才露出）；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），颜色按露出比例渐变（`EditorStyle.historyColor(fade:)`，0 = 完全不可见、1 = 淡色），正文用默认色；`sync` 重新灌入文本前记录是否停在正文顶部，灌完恢复 `restAtBodyTop`，避免 `textView.text =` 重置 offset 露出历史；
 - 初始位置：`bodyTopOffset` = 前缀排版高度 − `adjustedContentInset.top`（前缀高度用 `NSLayoutManager.lineFragmentRect` 的行片段坐标算，不含 `textContainerInset.top`；这样正文/历史首行与无历史时一样落在安全区 + 14pt）；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
 - 短文本也要能藏：`updateHistoryBottomInset` 在 `SoftEdgeTextView.extraBottomInset` 上补底部滚动余量，使 `bodyTopOffset` 一定可达（否则 UIScrollView 会把 offset 夹回内容顶部，历史就露在首页了）；正文底部回弹交还 UIScrollView，不再自己 clamp；
-- 下拉露历史：`scrollViewDidScroll` 里 `revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，从正文顶部起手拖拽、露出过 60pt 给一次 `.light`；松手 `scrollViewWillEndDragging` 设置 `targetContentOffset`：露出 ≥ `min(历史块高度 45%, 200pt)` → 落在历史顶部（`historyTopOffset` = 留白高度 − adjustedTop）+ `.rigid`，否则弹回正文顶部；由 UIScrollView 自己减速到目标，无惯性时用 `UIView.animate` 弹簧收尾（减弱动态效果时改 0.18s 淡动）；
+- 下拉露历史：`scrollViewDidScroll` 里同步 `updateHistoryFade`（`shown = max(0, bodyTopOffset - contentOffset.y)`，按历史块总高归一化后 smoothstep、量化到 0.02 只改前缀颜色）；`revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，从正文顶部起手拖拽、露出过 60pt 给一次 `.light`；松手 `scrollViewWillEndDragging` 设置 `targetContentOffset`：露出 ≥ `min(历史块高度 45%, 200pt)` → 落在历史顶部（`historyTopOffset` = 留白高度 − adjustedTop）+ `.rigid`，否则弹回正文顶部；由 UIScrollView 自己减速到目标，无惯性时用 `UIView.animate` 弹簧收尾（减弱动态效果时改 0.18s 淡动）；
 - 仅在「拖拽起手点在正文顶部 4pt 内」才判定为主动下拉（轻震/rigid）；展开后历史区作为长文档可自由停留阅读；正文区惯性落点若会滑进历史区则收在正文顶部（历史只能靠主动下拉出现）；
 - 历史顶部上方的 12 行留白不允许停住：`clampScrollToReadingRange` 只负责把落在留白区的 offset 收回历史顶部；
 - 无历史时不下拉；新内容收录（`scrollTopToken`）回到正文顶部；

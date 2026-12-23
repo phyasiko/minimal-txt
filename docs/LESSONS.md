@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；历史最多 3 条，作为只读前缀排在正文上方，在首页下拉实时滑出。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.9 (build 11)`，显示名 `落纸`。
+当前版本 `3.0 (build 12)`，显示名 `落纸`。
 
 ---
 
@@ -373,6 +373,15 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 ### 42. 吸附不要和 UIScrollView 的惯性抢 `contentOffset`
 - 现象/风险：松手时用 `UIView.animate` 改 `contentOffset`，同时 scrollView 还在 decelerate，两者互相写 offset 会抖。
 - 解法：在 `scrollViewWillEndDragging(_:withVelocity:targetContentOffset:)` 里直接改 `targetContentOffset.pointee`，让 UIScrollView 自己减速到目标（系统原生手感）；只有 `willDecelerate == false` 时才用 `UIView.animate` 弹簧收尾；`didEndDecelerating` 再校验一次。长文里还要拦 `targetContentOffset`：正文区的惯性落点不得小于 `bodyTopOffset`（否则快速滑到顶会把历史带出来）；历史顶部上方的空白落点收回到 `historyTopOffset`。
+
+### 43. `textView.text = ...` 会把 `contentOffset` 重置到内容顶部
+- 现象：历史改到正文上方后，刚进首页 / 刚粘贴完会直接看到历史（正是要求要隐藏的内容）。
+- 根因：外部文本变化时 `sync` 里 `textView.text = full` 把 offset 清到 0（内容顶部 = 留白区），之后没有任何人再把它放回 `bodyTopOffset`。
+- 解法：替换前先记下是否停在正文顶部（`abs(offset.y - oldBodyTop) < 4`），替换并重算 inset 后调用 `restAtBodyTop`；首次布局把 `pendingRestAtBodyTop` 保持到「目标位置可达（maxY ≥ target）」才清掉，避免布局未稳时被系统夹回。
+
+### 44. 划选时不要把「滚动手势」一起放行；抬手的点击判定要看总位移
+- 现象：大爆炸横向划选后往下拖选，词块区同时滚动，很难选竖向的词；松手时还容易误触发 anchor toggle，把已选中的词取消。
+- 解法：划选手势 `.began` 时直接 `scrollView.isScrollEnabled = false` 冻结内容，`.changed` 不再要求横向占优（任意方向均可从 anchor 扩选），`.ended/.cancelled/.failed` 恢复滚动且不动 `picked`；只有总位移 < 6pt 才当点按 toggle。
 
 ## 六、新的提问给轮转后的自己
 

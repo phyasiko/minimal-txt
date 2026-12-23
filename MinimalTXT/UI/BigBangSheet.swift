@@ -25,6 +25,7 @@ struct BigBangSheetContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            grabber
             header
             chipBoard
         }
@@ -33,6 +34,21 @@ struct BigBangSheetContent: View {
         .onDisappear {
             hideIndicatorTask?.cancel()
         }
+    }
+
+    /// 顶部横条：按系统官方尺寸自绘（40 × 5pt 胶囊），比系统默认 grabber 更清晰；
+    /// 不拦截触摸，落在横条上的拖动仍由系统 sheet 的 pan 接手。
+    private var grabber: some View {
+        Capsule()
+            .fill(Color(uiColor: UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? UIColor(white: 1, alpha: 0.35)
+                    : UIColor(white: 0, alpha: 0.28)
+            }))
+            .frame(width: 40, height: 5)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity)
+            .allowsHitTesting(false)
     }
 
     private var header: some View {
@@ -55,7 +71,7 @@ struct BigBangSheetContent: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 14)
+        .padding(.top, 10)
         .padding(.bottom, 10)
     }
 
@@ -211,8 +227,9 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         sheet.selectedDetentIdentifier = medium.identifier
         // 半屏不变暗，原文仍可见；拉到全屏才变暗
         sheet.largestUndimmedDetentIdentifier = medium.identifier
-        // 系统 grabber（横条）：点按切换档位、拖动跟手
-        sheet.prefersGrabberVisible = true
+        // 横条改用内容顶部自绘的官方尺寸胶囊（见 BigBangSheetContent.grabber），
+        // 关闭系统 grabber 避免出现两条
+        sheet.prefersGrabberVisible = false
         sheet.preferredCornerRadius = 34
         // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
         sheet.prefersScrollingExpandsWhenScrolledToEdge = false
@@ -412,14 +429,17 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             // 先记下「按到了哪个词」，此时还不选：可能只是纵向滚动的手指，等方向确定再说
             anchorID = chipID(at: point)
             didToggleAnchor = false
+            // 划选开始：冻结滚动，手指往任何方向拖都只扩选、不滚字
+            scrollView.isScrollEnabled = false
 
         case .changed:
-            guard horizontal >= 6, horizontal >= vertical, let anchor = anchorID else { return }
+            let moved = max(horizontal, vertical)
+            guard moved >= 6, let anchor = anchorID else { return }
             guard let anchorIndex = chips.firstIndex(where: { $0.id == anchor }),
                   let end = chipID(at: point),
                   let endIndex = chips.firstIndex(where: { $0.id == end }) else { return }
 
-            // 从起点词到当前词，逐词加选（不取消已选中的）
+            // 从起点词到当前词，逐词加选（不取消已选中的）；纵向移动同样有效
             let lower = min(anchorIndex, endIndex)
             let upper = max(anchorIndex, endIndex)
             for index in lower...upper {
@@ -429,19 +449,27 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             didToggleAnchor = true
 
         case .ended:
-            // 没进入划选（横向位移 < 6pt）→ 当成点按：toggle 这个词
-            if !didToggleAnchor, let anchor = anchorID {
+            // 只有「几乎没移动」才当成点按：toggle 这个词；拖动过就不动已选中的词
+            let moved = max(horizontal, vertical)
+            if !didToggleAnchor, moved < 6, let anchor = anchorID {
                 onToggle?(anchor)
             }
-            anchorID = nil
-            didToggleAnchor = false
+            endSelection()
 
         case .cancelled, .failed:
-            anchorID = nil
-            didToggleAnchor = false
+            endSelection()
 
         default:
             break
+        }
+    }
+
+    /// 结束划选：清掉起点、恢复纵向滚动（已选中的词保持不变）
+    private func endSelection() {
+        anchorID = nil
+        didToggleAnchor = false
+        if !scrollView.isScrollEnabled {
+            scrollView.isScrollEnabled = true
         }
     }
 

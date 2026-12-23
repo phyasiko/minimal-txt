@@ -16,14 +16,15 @@ enum EditorStyle {
     static let historySeparator = "\n\n"
     /// 历史块上方的「虚空」留白（空行数）：历史完全拉出后继续下拉，会露出这段空白，像从上方虚无里拉出来
     static let historySpacerLines = 12
-    /// 历史块文字颜色：比正文淡一档，一眼能分出「这是历史」
-    static let historyColor: UIColor = {
-        UIColor { trait in
+    /// 历史块文字颜色：按「下拉露出比例」由透明渐变到淡色（fade 0 = 完全不可见，1 = 完全露出）
+    static func historyColor(fade: CGFloat) -> UIColor {
+        let f = max(0, min(1, fade))
+        return UIColor { trait in
             trait.userInterfaceStyle == .dark
-                ? UIColor(white: 1, alpha: 0.55)
-                : UIColor(white: 0, alpha: 0.45)
+                ? UIColor(white: 1, alpha: 0.58 * f)
+                : UIColor(white: 0, alpha: 0.50 * f)
         }
-    }()
+    }
 }
 
 /// 正文文字视图：铺满整屏（含状态栏与底部横条区域），
@@ -130,8 +131,10 @@ struct EditorView: UIViewRepresentable {
         guard !history.isEmpty else { return "" }
         // 上方先放一段「虚空」空白（空行），下拉时先拉出空白再拉出历史
         let spacer = String(repeating: "\n", count: EditorStyle.historySpacerLines)
+        // history 最新在前；按时间从旧到新排在正文上方，最新的历史紧贴当前正文
+        let chronological = history.reversed()
         // 每条历史后面跟一个分隔；最后一条后面额外留出段落间距
-        return spacer + history.map { $0 + EditorStyle.historySeparator }.joined()
+        return spacer + chronological.map { $0 + EditorStyle.historySeparator }.joined()
     }
 
     static func fullText(history: [String], body: String) -> String {
@@ -217,6 +220,8 @@ struct EditorView: UIViewRepresentable {
         private let lightFeedback = UIImpactFeedbackGenerator(style: .light)
         private let rigidFeedback = UIImpactFeedbackGenerator(style: .rigid)
         private var didArmHistoryFeedback = false
+        /// 历史块当前的显现程度（0 = 完全藏在上面不可见，1 = 完全露出）
+        private var historyFade: CGFloat = 0
 
         init(_ parent: EditorView) {
             self.parent = parent
@@ -236,6 +241,12 @@ struct EditorView: UIViewRepresentable {
             let prefixLength = (EditorView.historyPrefix(history) as NSString).length
             let current = textView.text ?? ""
 
+            // 重新灌入整段文本前先记下「是否正停在正文顶部」：
+            // `textView.text = ...` 会把 contentOffset 重置到内容顶部（露出留白/历史），
+            // 必须按原位置恢复，否则首页一进来或刚粘贴完就会看到历史。
+            let oldBodyTop = bodyTopOffset(in: textView)
+            let wasAtBodyTop = abs(textView.contentOffset.y - oldBodyTop) < 4
+
             if current != full {
                 let selected = textView.selectedRange
                 // 保留正文中的光标位置：按「相对正文」的偏移换算
@@ -249,8 +260,16 @@ struct EditorView: UIViewRepresentable {
             lastKnownBody = body
             lastKnownHistory = history
             lastKnownPrefixLength = prefixLength
-            applyHistoryAttributes(to: textView)
-            updateHistoryBottomInset(for: textView)
+            if current != full, wasAtBodyTop || textView.bounds.height <= 1 {
+                // 新内容/新粘贴：正文在顶部，历史藏回上方
+                historyFade = 0
+                applyHistoryAttributes(to: textView)
+                updateHistoryBottomInset(for: textView)
+                restAtBodyTop(textView, animated: false)
+            } else {
+                updateHistoryFade(for: textView)
+                updateHistoryBottomInset(for: textView)
+            }
         }
 
         /// 历史块：淡一档的颜色；正文：默认色
@@ -259,16 +278,22 @@ struct EditorView: UIViewRepresentable {
             let total = textView.textStorage.length
             guard total > 0 else { return }
             let bodyRange = NSRange(location: min(prefixLength, total), length: max(0, total - prefixLength))
-            if prefixLength > 0 {
-                textView.textStorage.addAttribute(.foregroundColor,
-                                                  value: EditorStyle.historyColor,
-                                                  range: NSRange(location: 0, length: prefixLength))
-            }
+            applyHistoryColor(to: textView)
             if bodyRange.length > 0 {
                 textView.textStorage.addAttribute(.foregroundColor,
                                                   value: UIColor.label,
                                                   range: bodyRange)
             }
+        }
+
+        /// 只改历史块颜色（下拉渐变时用）：不碰正文属性，避免长文每次滚动都重排整篇
+        private func applyHistoryColor(to textView: UITextView) {
+            let prefixLength = lastKnownPrefixLength
+            let total = textView.textStorage.length
+            guard prefixLength > 0, total > 0 else { return }
+            textView.textStorage.addAttribute(.foregroundColor,
+                                              value: EditorStyle.historyColor(fade: historyFade),
+                                              range: NSRange(location: 0, length: min(prefixLength, total)))
         }
 
         /// 前缀（留白 + 历史）在文本容器里的排版高度。
@@ -342,8 +367,17 @@ struct EditorView: UIViewRepresentable {
             updateHistoryBottomInset(for: textView)
 
             if pendingRestAtBodyTop, textView.bounds.height > 1 {
-                // 首次拿到真实尺寸：补完余量后把正文对齐到顶部
-                restAtBodyTop(textView, animated: false)
+                // 拿到真实尺寸 / 余量补好后：把正文对齐到顶部；
+                // 只有「目标位置确实可达」才清掉 pending，避免布局还没稳定时被系统夹回去
+                let target = bodyTopOffset(in: textView)
+                let maxY = textView.contentSize.height + textView.adjustedContentInset.bottom - textView.bounds.height
+                if maxY >= target - 0.5 {
+                    if abs(textView.contentOffset.y - target) > 0.5 {
+                        textView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+                    }
+                    pendingRestAtBodyTop = false
+                    lastAdjustedTop = textView.adjustedContentInset.top
+                }
                 return
             }
             guard abs(topDelta) > 0.5,
@@ -370,11 +404,39 @@ struct EditorView: UIViewRepresentable {
         func restAtBodyTop(_ textView: UITextView, animated: Bool) {
             pendingHistoryTarget = nil
             didArmHistoryFeedback = false
+            historyFade = -1
+            updateHistoryFade(for: textView)
             updateHistoryBottomInset(for: textView)
             let y = bodyTopOffset(in: textView)
             textView.setContentOffset(CGPoint(x: 0, y: max(y, -textView.adjustedContentInset.top)), animated: animated)
             lastAdjustedTop = textView.adjustedContentInset.top
-            pendingRestAtBodyTop = textView.bounds.height <= 1
+            // 首次布局（bounds 为 0）或余量还没补好时保持 pending，等布局回调里再对齐
+            let maxY = textView.contentSize.height + textView.adjustedContentInset.bottom - textView.bounds.height
+            pendingRestAtBodyTop = textView.bounds.height <= 1 || maxY < y - 0.5
+        }
+
+        /// 根据当前滚动位置更新历史块的显现度（0 = 完全不可见，1 = 历史顶到屏幕最上面）
+        func updateHistoryFade(for textView: UITextView) {
+            guard lastKnownPrefixLength > 0, !parent.store.history.isEmpty else {
+                if historyFade != 0 {
+                    historyFade = 0
+                    applyHistoryColor(to: textView)
+                }
+                return
+            }
+            let top = bodyTopOffset(in: textView)
+            let historyTop = historyTopOffset(in: textView)
+            let span = max(1, top - historyTop)
+            let shown = max(0, top - textView.contentOffset.y)
+            let raw = min(1, shown / span)
+            // 缓入缓出，避免刚拉一点就突然变深
+            let eased = raw * raw * (3 - 2 * raw)
+            // 量化到 0.02，避免每个滚动帧都重设 textStorage 属性
+            let quantized = (eased * 50).rounded() / 50
+            if abs(quantized - historyFade) > 0.001 {
+                historyFade = quantized
+                applyHistoryColor(to: textView)
+            }
         }
 
         // MARK: - 输入（历史块只读）
@@ -427,6 +489,9 @@ struct EditorView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if let textView = scrollView as? UITextView {
+                updateHistoryFade(for: textView)
+            }
             // 只在手指从正文顶部往下拖时给轻震；减速/吸附动画经过时不重复震
             guard scrollView.isDragging, dragStartedAtBodyTop, !parent.store.history.isEmpty else { return }
             let shown = revealedHistory(in: scrollView)
