@@ -94,7 +94,7 @@ MinimalTXTApp
   - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩；**划选代码（`handleSelect` / `chipID` / 手势委托 / 划选时 `isScrollEnabled = false` 冻结滚动）已固化，不要改**；
   - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`（delegate 在 `viewDidAppear` 挂载）。
   - v3.1 build 14：弹窗展示期间 `onKeyboardLock(true)` → `NoteStore.isKeyboardLocked` → `EditorView` 令正文 `resignFirstResponder / isEditable=false / isSelectable=false`（并拦 `textViewShouldBeginEditing` / `shouldChangeTextIn`），关闭时恢复；`presentingViewController.view` 上加透明 shield 接住面板外点击（tap 关闭弹窗、不穿透正文）；去掉外层 `UIGestureRecognizerDelegate` 遗留；
-  - 仅标题栏拖动：`presentationController.presentedView` 的系统 drag pan 的 `delegate = HeaderDragFilter(zoneMaxY = topInset + 56)`，`gestureRecognizerShouldBegin` 用 `location.y - translation.y` 取起点、越界返回 false（不碰 `scrollView.panGestureRecognizer.delegate`、不建 failure requirement）；
+  - 仅标题栏拖动：不改系统 sheet drag pan 的 delegate/target/failure requirement；改为在 `presentedView` 上自加 `HeaderDragFilter` 的 pan，`gestureRecognizerShouldBegin` 判定起点在顶部标题栏带（`topInset + 56`）且纵向为主才启动，松手按位移方向 `sheet.animateChanges` 在 medium ↔ large 间切换（不碰 `scrollView.panGestureRecognizer.delegate`、不建 failure requirement）；
   - 画选取消：`.began` 记录 `pickedBeforeDrag`（基线）；`.changed` 路径 `anchor..当前词` 与 baseline 做 XOR（`appliedRange` 去重），指尖回缩/路径变短自动撤销；位移 < 6pt 视为点按：toggle 该词。
 
 ## 8. 自检：容易出错的地方

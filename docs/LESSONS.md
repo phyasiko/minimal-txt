@@ -411,7 +411,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 ### 48. v3.1 build 14：弹窗期间锁键盘 + 仅标题栏拖动 + 点外部关闭 + 划选可取消
 - 锁键盘：`NoteStore.isKeyboardLocked`（@Published）+ `BigBangSheetController.onKeyboardLock` 在 viewDidAppear/viewWillDisappear/presentationControllerDidDismiss 置值；`EditorView.Coordinator.applyKeyboardLock` 在弹窗期间 `resignFirstResponder` + `isEditable=false` + `isSelectable=false`，关闭恢复；`textViewShouldBeginEditing` 与 `shouldChangeTextIn` 也返回 `!isKeyboardLocked` 兜底。不加这条时点面板外正文会重新第一响应者呼出键盘。
 - 点外部关闭 + 不穿透：在 `presentingViewController.view`（root view）上加透明 `shield`（在 presented sheet 之下），tap 关闭弹窗；同时挡住正文触摸。`presentationControllerDidDismiss` 与 `viewWillDisappear` 都要 `removeWindowShield()`。
-- 仅标题栏拖动：`presentationController.presentedView.gestureRecognizers` 里的 pan（系统 sheet drag）的 `delegate` 设为 `HeaderDragFilter`；`gestureRecognizerShouldBegin` 用 `location.y - translation.y` 得起点，起点在顶部（safeArea.top + 56pt）外返回 false。**不要再覆盖 `UIScrollView.panGestureRecognizer.delegate` 或造 failure requirement（v2.8 闪退）**。
+- 仅标题栏拖动：**不要替换系统 sheet drag pan 的 delegate**（也勿覆盖 `UIScrollView.panGestureRecognizer.delegate` 或造 failure requirement）。做法是 `presentedView` 上自加 `HeaderDragFilter.pan`（`gestureRecognizerShouldBegin` 要求起点在顶部标题栏带 safeArea.top+56 内且纵向为主），松手按位移方向 `sheet.animateChanges { selectedDetentIdentifier = ... }` 在 medium ↔ large 间切换。
 - 划选取消：`ChipBoardView.handleSelect` 改回「按下记 anchor + pickedBeforeDrag 基线；`.changed` 用 anchor..当前词的路径集合与 baseline XOR；路径与上次相同（appliedRange）不回写；点按（位移 < 6）toggle 该词」。注意「回划取消」= 指尖缩回后路径变短，XOR 自动撤销之前扩进去的选中；如果手指划回经过已选中的词，则那条路径上的已选词会被取消。之前以为 `didToggleAnchor` 丢失是因为旧逻辑只 `if !picked.contains(id) { onToggle }`，永远不会取消。
 - 文档/版本：3.1 build 14（Debug/Release 两处 `CURRENT_PROJECT_VERSION=14`）。
 

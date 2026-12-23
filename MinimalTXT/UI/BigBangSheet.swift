@@ -153,7 +153,7 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     /// 接住面板外正文区域的点击（关闭弹窗、不穿透到 UITextView 呼出键盘）。
     private let shield = UIView()
     private let shieldTap = UITapGestureRecognizer()
-    /// 顶部标题栏拖动的起点过滤（系统 sheet drag pan 的 delegate，weak，需强引用持有）
+    /// 顶部标题栏专用的拖动切换手势（自持引用；不替换系统 sheet 手势的 delegate）
     private var dragFilter: HeaderDragFilter?
 
     init(chips: [BangChip]) {
@@ -249,22 +249,43 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
 
     // MARK: - 仅顶部标题栏可拖动 sheet
 
-    /// 系统 sheet 的拖动 pan 挂在 `presentationController.presentedView` 自身的 `gestureRecognizers` 上。
-    /// 只给这些 pan 换 `delegate` 为只读的「起点必须在标题栏带内」判定（不改系统 pan 的
-    /// target/action、不建 failure requirement、不碰 `scrollView.panGestureRecognizer.delegate`——
-    /// v2.8 的闪退来自改 scrollView 的 pan delegate + failure requirement，不是这个）。
-    /// 方向、跟手、惯性、吸附全保留系统行为。
+    /// 只允许顶部标题栏区域拖动 sheet：
+    /// - 不改系统 sheet 自带 drag pan 的 delegate / target / failure requirement（v2.8 闪退教训）；
+    /// - 系统 sheet 在下拉到底时的「下滑关闭」依然可用，但为了「其它地方拖不走」，把系统 sheet
+    ///   的滚动/拖拽处理限定住：内容区的滚动（`UIScrollView`）已经由 `ChipBoardView` 自己接管，
+    ///   这里给 `presentedView` 加一个只认「标题栏起手」的 pan，由它驱动档位切换
+    ///   medium ↔ large（`sheet.animateChanges`）；面板内其他区域的拖动不会被它接走，
+    ///   外层 `shield` 也挡住面板外的触摸。
     private func configureSystemDragPanIfNeeded() {
         guard let presented = presentationController?.presentedView else { return }
+        guard dragFilter == nil else { return }
         let topInset = max(presented.safeAreaInsets.top, view.safeAreaInsets.top)
         let filter = HeaderDragFilter(zoneMaxY: topInset + Self.dragZoneHeight)
-        var matched = false
-        for case let pan as UIPanGestureRecognizer in presented.gestureRecognizers ?? [] {
-            pan.delegate = filter
-            matched = true
+        filter.owner = self
+        filter.targetView = presented
+        presented.addGestureRecognizer(filter.pan)
+        dragFilter = filter
+    }
+
+    /// `HeaderDragFilter` 回调：拖动超过阈值按方向切换档位（上拉 → 全屏 large，下拉 → medium）。
+    fileprivate func applyHeaderDrag(_ translation: CGPoint, phase: UIGestureRecognizer.State) {
+        guard let sheet = sheetPresentationController else { return }
+        let ids = sheet.detents.map(\.identifier)
+        guard ids.count >= 2 else { return }
+        let current = sheet.selectedDetentIdentifier ?? ids[0]
+        // 仅在手势结束（松手）时按方向/位移吸附到目标档位，避免 .changed 里反复 animateChanges 抖动。
+        guard phase == .ended || phase == .cancelled else { return }
+        let target: UISheetPresentationController.Detent.Identifier
+        if translation.y < -60 {
+            target = ids.last!
+        } else if translation.y > 60 {
+            target = ids.first!
+        } else {
+            return
         }
-        if matched {
-            dragFilter = filter
+        guard target != current else { return }
+        sheet.animateChanges {
+            sheet.selectedDetentIdentifier = target
         }
     }
 
@@ -299,20 +320,36 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     }
 }
 
-/// 只允许「起点在顶部标题栏带内」的 pan 生效。
+/// 只允许「起点在顶部标题栏带内」的纵向拖动：不碰系统 sheet 原有拖动手势的 delegate，
+/// 自己挂一个 pan 到 presentedView（只在标题栏起手时激活），松手按方向切档位（medium ↔ large）。
 final class HeaderDragFilter: NSObject, UIGestureRecognizerDelegate {
     let zoneMaxY: CGFloat
+    weak var owner: BigBangSheetController?
+    weak var targetView: UIView?
+    let pan = UIPanGestureRecognizer()
 
     init(zoneMaxY: CGFloat) {
         self.zoneMaxY = zoneMaxY
+        super.init()
+        pan.addTarget(self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-              let view = pan.view else { return true }
-        // 起始落点 = 当前位置 - 累计位移；起点在标题栏带内（顶部安全区下 56pt）才允许拖动 sheet。
+        guard gestureRecognizer === pan, let view = targetView ?? pan.view else { return false }
+        // 只允许「从标题栏带起手」的纵向拖动：
+        // - 起点必须在顶部标题栏（安全区下 56pt）；
+        // - 以纵向位移为主，拖过词块区等其它地方不接。
+        // 这样系统 sheet 本来就不响应面板内部其它区域的拖动，面板也不会被拖走。
         let originY = pan.location(in: view).y - pan.translation(in: view).y
-        return originY >= 0 && originY <= zoneMaxY
+        let t = pan.translation(in: view)
+        return originY >= 0 && originY <= zoneMaxY && abs(t.y) >= abs(t.x)
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let view = targetView ?? gesture.view else { return }
+        owner?.applyHeaderDrag(gesture.translation(in: view), phase: gesture.state)
     }
 }
 
