@@ -8,9 +8,9 @@
 
 ## 一、项目一句话
 
-「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、只留一条历史、无按钮无导航栏。
+「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；历史最多 3 条，作为只读前缀排在正文上方，在首页下拉实时滑出。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `2.7 (build 9)`，显示名 `落纸`。
+当前版本 `2.8 (build 10)`，显示名 `落纸`。
 
 ---
 
@@ -54,7 +54,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - **推送**：`git -c credential.helper='!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f' push origin main`（内联 helper，不写 `.git/config`）。触发：`gh workflow run build.yml --repo phyasiko/minimal-txt --ref main`，随后 `gh run list` 取 run id。
 - **产物交付**：`gh run download <id>` 后复制到 `/workspace/落纸-vX.Y-buildN-unsigned.ipa`，校验 SHA256 与 Info.plist 版本，用 present_files 交付。
 - **已知结果**：
-  - 成功：`51304362448`（v2.0）、`51310443308`（v2.1）、`51321493261`（v2.5 build 7，commit `87c1ee5`）、`51326307549`（v2.7 build 9，commit `99f2315`，产物 `/workspace/落纸-v2.7-build9-unsigned.ipa`，SHA256 `d3a7d62b...`）；
+  - 成功：`51304362448`（v2.0）、`51310443308`（v2.1）、`51321493261`（v2.5 build 7，commit `87c1ee5`）、`51326307549`（v2.7 build 9，commit `99f2315`）、`51331577548`（v2.8 build 10，commit `e2a16c9`，产物 `/workspace/落纸-v2.8-build10-unsigned.ipa`，SHA256 `8fc963a3...`）；
   - 失败（已修）：`51309041830`（v2.1 初版，`extra argument 'height' in call`）、`51324775535`（v2.7 build 9 初版，commit `b70fc4a`，4 个编译错误，见第五点五 B 类）。
 
 ---
