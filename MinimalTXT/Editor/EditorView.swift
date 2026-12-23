@@ -38,7 +38,7 @@ struct EditorView: UIViewRepresentable {
         textView.showsVerticalScrollIndicator = false
         // 顶部：让 UIKit 自动把安全区计入内容内边距，正文会停在状态栏下方，
         // 滚动时从系统自带的模糊边缘滑过——我们不额外画遮罩。
-        textView.contentInsetAdjustmentBehavior = .scrollEdge
+        textView.contentInsetAdjustmentBehavior = .always
 
         // 代码友好：关掉系统会“改掉你写的字”的那些开关
         textView.smartQuotesType = .no
