@@ -8,18 +8,13 @@ struct Toast: Identifiable, Equatable {
     let message: String
 }
 
-/// 单页文稿：当前页 + 至多一条历史页。
-/// 剪贴板收录即整页替换，剪贴板原文照录，不追加、不加时间戳、不加任何装饰。
+/// 单页文稿：界面只保留首页，剪贴板收录即整页替换，原文照录，不追加、不加时间戳。
+/// 被替换掉的旧页面按时间写成 TXT 文件存进 App 自己的文件夹（Documents），
+/// 最多保留 10 条，超过自动删除最旧的。
 final class NoteStore: ObservableObject {
     @Published var text: String = "" {
         didSet {
             if text != oldValue { scheduleSave() }
-        }
-    }
-    /// 历史记录：最新的在前，最多保留 3 条（index 0 是上一次的当前页）
-    @Published var history: [String] = [] {
-        didSet {
-            if history != oldValue { scheduleSave() }
         }
     }
     @Published var toast: Toast?
@@ -31,15 +26,23 @@ final class NoteStore: ObservableObject {
     weak var textView: UITextView?
 
     private let fileManager = FileManager.default
+    private let docsDir: URL
     private let fileURL: URL
-    private let historyURL: URL
-    private let snapshotDir: URL
     private let defaults = UserDefaults.standard
 
     private var pendingSave: DispatchWorkItem?
     private var pendingToast: DispatchWorkItem?
 
-    private static let snapshotFormatter: DateFormatter = {
+    /// 历史记录最多保留 10 条 TXT
+    private static let maxHistoryCount = 10
+    /// App 文件夹里历史 TXT 的文件名前缀
+    private static let historyFilePrefix = "历史-"
+    /// 已废弃的旧版历史文件（\u{1F} 分隔的多条），启动时迁移后删除
+    private static let legacyHistoryName = "history.txt"
+    /// 已废弃的启动快照目录，启动时清理
+    private static let legacySnapshotDirName = "Snapshots"
+
+    private static let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -51,30 +54,25 @@ final class NoteStore: ObservableObject {
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        docsDir = docs
         fileURL = docs.appendingPathComponent("clipboard.txt", isDirectory: false)
-        historyURL = docs.appendingPathComponent("history.txt", isDirectory: false)
-        snapshotDir = docs.appendingPathComponent("Snapshots", isDirectory: true)
-        try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
 
-        // 先读旧内容，再把它留一份快照；顺序反了会把新内容当成旧版留档。
         let saved = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
-        let savedHistoryFile = (try? String(contentsOf: historyURL, encoding: .utf8)) ?? ""
-        rotateSnapshot()
-
         let migrated = Self.migrateIfNeeded(saved)
         text = migrated.current
-        // 旧版单条 history.txt 升级为多条历史（新格式存 "\u{1F}" 分隔的多条）
-        let loadedHistory = Self.decodeHistoryFile(savedHistoryFile)
-        if !loadedHistory.isEmpty {
-            history = Array(loadedHistory.prefix(3))
-        } else if !migrated.previous.isEmpty {
-            history = [migrated.previous]
+
+        // 旧版 history.txt 迁移为 App 文件夹里的历史 TXT（最多 10 条），然后清掉旧文件
+        migrateLegacyHistoryFile(legacyPrevious: migrated.previous)
+        // 旧版启动快照（Snapshots/）已被历史 TXT 取代，清理掉避免占着 App 文件夹
+        let legacySnapshots = docs.appendingPathComponent(Self.legacySnapshotDirName, isDirectory: true)
+        if fileManager.fileExists(atPath: legacySnapshots.path) {
+            try? fileManager.removeItem(at: legacySnapshots)
         }
 
         JiebaTokenizer.shared.prepare()
     }
 
-    // MARK: - 落盘
+    // MARK: - 落盘（当前页）
 
     func scheduleSave() {
         pendingSave?.cancel()
@@ -95,18 +93,6 @@ final class NoteStore: ObservableObject {
 
     func saveNow() {
         write(text, to: fileURL)
-        write(Self.encodeHistoryFile(history), to: historyURL)
-    }
-
-    /// 历史多条存储：用 \u{1F}（不可见分隔符）拼接，避免正文字符串里出现冲突
-    private static func encodeHistoryFile(_ items: [String]) -> String {
-        items.joined(separator: "\u{1F}")
-    }
-
-    private static func decodeHistoryFile(_ raw: String) -> [String] {
-        guard !raw.isEmpty else { return [] }
-        // 旧格式（单条、无分隔符）也按 1 条读出
-        return raw.components(separatedBy: "\u{1F}").filter { !$0.isEmpty }
     }
 
     private func write(_ content: String, to url: URL) {
@@ -114,7 +100,7 @@ final class NoteStore: ObservableObject {
         try? data.write(to: url, options: .atomic)
     }
 
-    /// 旧版「时间戳 + 无限追加」→ 新版「当前页 + 一条历史」的一次性迁移。
+    /// 旧版「时间戳 + 无限追加」→ 新版「当前页」的一次性迁移。
     private static func migrateIfNeeded(_ saved: String) -> (current: String, previous: String) {
         guard saved.range(of: legacyStampPattern, options: .regularExpression) != nil else {
             return (saved, "")
@@ -130,22 +116,69 @@ final class NoteStore: ObservableObject {
         return (current, previous)
     }
 
-    // MARK: - 快照（每次启动留一版，滚动保留 20 份）
+    // MARK: - 历史记录：App 文件夹里的 TXT（最多 10 条）
 
-    private func rotateSnapshot() {
-        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return }
-        let name = "snap-\(Self.snapshotFormatter.string(from: Date())).txt"
-        try? data.write(to: snapshotDir.appendingPathComponent(name))
+    /// 把被替换掉的旧页面存成一条历史 TXT（文件名带时间戳）。
+    private func archiveHistory(_ content: String) {
+        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        writeHistoryFile(content, date: Date())
+        trimHistoryFiles()
+    }
 
-        guard let items = try? fileManager.contentsOfDirectory(at: snapshotDir, includingPropertiesForKeys: nil) else { return }
-        let snaps = items
-            .filter { $0.lastPathComponent.hasPrefix("snap-") }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        if snaps.count > 20 {
-            for url in snaps.prefix(snaps.count - 20) {
-                try? fileManager.removeItem(at: url)
-            }
+    /// 写一条历史 TXT；同一秒内重复写入时自动加序号避免覆盖。
+    private func writeHistoryFile(_ content: String, date: Date) {
+        let base = Self.historyFilePrefix + Self.timestampFormatter.string(from: date)
+        var target = docsDir.appendingPathComponent(base + ".txt", isDirectory: false)
+        var suffix = 1
+        while fileManager.fileExists(atPath: target.path) {
+            // 用下划线分隔：ASCII 里 '.' < '_'，同名基础文件排在带序号的新文件之前，
+            // 按文件名排序删最旧时不会把新文件当旧文件删掉
+            target = docsDir.appendingPathComponent("\(base)_\(suffix).txt", isDirectory: false)
+            suffix += 1
         }
+        write(content, to: target)
+    }
+
+    /// 只保留最新的 10 条历史 TXT，超过就删最旧的（文件名带时间戳，按名字排序即按时间排序）。
+    private func trimHistoryFiles() {
+        let items = (try? fileManager.contentsOfDirectory(
+            at: docsDir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        let files = items
+            .filter {
+                $0.lastPathComponent.hasPrefix(Self.historyFilePrefix)
+                    && $0.pathExtension.lowercased() == "txt"
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard files.count > Self.maxHistoryCount else { return }
+        for url in files.prefix(files.count - Self.maxHistoryCount) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    /// 迁移旧版 history.txt（\u{1F} 分隔的多条，最新在前）为历史 TXT，然后删除旧文件。
+    private func migrateLegacyHistoryFile(legacyPrevious: String) {
+        let legacyURL = docsDir.appendingPathComponent(Self.legacyHistoryName, isDirectory: false)
+        var entries: [String] = []
+        if let raw = try? String(contentsOf: legacyURL, encoding: .utf8), !raw.isEmpty {
+            entries = raw.components(separatedBy: "\u{1F}").filter { !$0.isEmpty }
+            try? fileManager.removeItem(at: legacyURL)
+        }
+        if entries.isEmpty, !legacyPrevious.isEmpty {
+            entries = [legacyPrevious]
+        }
+        guard !entries.isEmpty else { return }
+
+        // 旧文件最新在前；写成文件时从旧到新排时间，保证最新的一条最后写入、排序也最新
+        let selected = Array(entries.prefix(Self.maxHistoryCount)).reversed()
+        let now = Date()
+        for (index, entry) in selected.enumerated() {
+            let offset = TimeInterval(-60 * (selected.count - index))
+            writeHistoryFile(entry, date: now.addingTimeInterval(offset))
+        }
+        trimHistoryFiles()
     }
 
     // MARK: - 剪贴板
@@ -176,13 +209,12 @@ final class NoteStore: ObservableObject {
         replaceCurrent(with: raw)
     }
 
-    /// 整页替换：旧当前页压入历史（最多 3 条），新内容原文照录，不加时间戳、不追加。
+    /// 整页替换：旧当前页写成历史 TXT（最多 10 条），新内容原文照录，不加时间戳、不追加。
     private func replaceCurrent(with content: String) {
         let outgoing = text
         text = content
-        if !outgoing.isEmpty {
-            history.insert(outgoing, at: 0)
-            if history.count > 3 { history = Array(history.prefix(3)) }
+        if !outgoing.isEmpty, outgoing != content {
+            archiveHistory(outgoing)
         }
         scrollTopToken += 1
     }

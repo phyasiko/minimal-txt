@@ -35,7 +35,7 @@ struct RootView: View {
             // 铺满整屏（状态栏/底部横条之下），靠 SoftEdgeTextView 的渐隐蒙版柔和收边
             .ignoresSafeArea(.container, edges: [.top, .bottom])
 
-            if store.text.isEmpty && store.history.isEmpty {
+            if store.text.isEmpty {
                 Text("粘贴进来，或者直接开始写")
                     .font(.system(size: EditorStyle.fontSize))
                     .foregroundStyle(Color(.tertiaryLabel))

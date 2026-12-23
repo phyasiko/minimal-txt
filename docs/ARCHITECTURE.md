@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v2.2）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1）
 
-> 显示名「落纸」，版本 3.0（build 12）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 13）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -10,14 +10,12 @@ MinimalTXTApp
  └─ RootView ───────────────────────┤
      ├─（无自建遮罩）状态栏边缘走系统 UIScrollEdgeEffect(.soft)
      ├─ 当前页 EditorView (UIViewRepresentable)
-     │    └─ Coordinator : UITextViewDelegate / UIGestureRecognizerDelegate /
-     │       UITextViewDelegate（历史块 + 正文同一文本视图；下拉露历史；二级菜单）
+     │    └─ Coordinator : UITextViewDelegate（正文同步 + 键盘三胶囊工具栏）
      ├─ BigBangSheet ── FlowLayout / BigBang / JiebaTokenizer
      ├─ ToastView
-     └─ NoteStore（@Published text / history[最多3] / toast / scrollTopToken / scrollBottomToken）
+     └─ NoteStore（@Published text / toast / scrollTopToken / scrollBottomToken）
           ├─ clipboard.txt（当前页）
-          ├─ history.txt（最多 3 条历史，\u{1F} 分隔）
-          ├─ Snapshots/（20 份滚动）
+          ├─ 历史-YYYYMMDD-HHmmss.txt（App 文件夹里的历史 TXT，最多 10 条）
           ├─ UserDefaults（lastChangeCount）
           └─ FolderSaver（bookmark）
 ```
@@ -32,7 +30,7 @@ MinimalTXTApp
 | 文件打开 | `application(_:open:)` → `ImportInbox` | 同左 |
 | 手写 / 粘贴 | `textViewDidChange` | `NoteStore.text` |
 
-前两条走整页替换：旧 `text` 压入 `history`（最多 3 条，新的在前），新内容**原文照录**，不追加、不加时间戳。手写编辑只更新 `text`，不动历史。
+前两条走整页替换：旧 `text` 写成一个历史 TXT（`历史-YYYYMMDD-HHmmss.txt`，最多 10 条，超出删最旧），新内容**原文照录**，不追加、不加时间戳。手写编辑只更新 `text`，不碰历史文件。
 唯一例外是复制回剪贴板时调用 `copyToPasteboard`，会把 `lastChangeCount` 同步成 `pasteboard.changeCount`，否则自己写进剪贴板的内容会被下次进前台误收。
 
 ### 旧数据迁移
@@ -43,25 +41,22 @@ MinimalTXTApp
 
 | 时机 | 动作 |
 |---|---|
-| 停止输入 0.4s | `saveNow()`，当前页与历史分别 `Data.write(options: .atomic)` |
+| 停止输入 0.4s | `saveNow()`：当前页 `Data.write(options: .atomic)` |
 | 切后台（`.background`） | `flush()`：取消防抖、立即写、镜像当前页到已授权文件夹 |
 | `.inactive` | `commitComposition()`：`resignFirstResponder()` 提交输入法组合态 |
-| 冷启动 | `rotateSnapshot()` 复制一份旧当前页到 `Snapshots/`，仅保留 20 份 |
-| 快照写 / 删失败 | `try?` 忽略，不影响主流程 |
+| 整页替换 | 旧页写入一条历史 TXT（`writeHistoryFile`），`trimHistoryFiles` 只留最新 10 条 |
+| 旧数据 | 启动迁移旧 `history.txt` 为历史 TXT 后删除；清理旧 `Snapshots/` 快照目录 |
+| 历史文件写 / 删失败 | `try?` 忽略，不影响当前页主流程 |
 
-## 4. 历史记录（不是独立页面：正文上方的只读前缀）
+## 4. 历史记录（不在界面里：App 文件夹里的 TXT）
 
-> v2.8 起取消独立历史页。历史最多 3 条，直接排在同一个 `UITextView` 的正文上方，
-> 像一份很长的文档把上一段藏在首页上方：初始停在「正文顶部」，往下拉就把历史顶出来。
+> v3.1 起界面只保留首页，彻底取消历史页与「正文上方历史前缀」；历史只以 TXT 文件形式存进 App 自己的文件夹。
 
-- 结构：`textView.text = String(repeating: "\n", count: 12) + history.reversed().map { $0 + "\n\n" }.joined() + text`（开头 12 行空行是「虚空」留白，历史完全拉出后继续下拉才露出）；前缀（历史块）只读（`shouldChangeTextIn` 拒绝其范围编辑），颜色按露出比例渐变（`EditorStyle.historyColor(fade:)`，0 = 完全不可见、1 = 淡色），正文用默认色；`sync` 重新灌入文本前记录是否停在正文顶部，灌完恢复 `restAtBodyTop`，避免 `textView.text =` 重置 offset 露出历史；
-- 初始位置：`bodyTopOffset` = 前缀排版高度 − `adjustedContentInset.top`（前缀高度用 `NSLayoutManager.lineFragmentRect` 的行片段坐标算，不含 `textContainerInset.top`；这样正文/历史首行与无历史时一样落在安全区 + 14pt）；`restAtBodyTop` 把 `contentOffset.y` 设为它 → 正文满屏、历史藏在上面；
-- 短文本也要能藏：`updateHistoryBottomInset` 在 `SoftEdgeTextView.extraBottomInset` 上补底部滚动余量，使 `bodyTopOffset` 一定可达（否则 UIScrollView 会把 offset 夹回内容顶部，历史就露在首页了）；正文底部回弹交还 UIScrollView，不再自己 clamp；
-- 下拉露历史：`scrollViewDidScroll` 里同步 `updateHistoryFade`（`shown = max(0, bodyTopOffset - contentOffset.y)`，按历史块总高归一化后 smoothstep、量化到 0.02 只改前缀颜色）；`revealedHistory = max(0, bodyTopOffset - contentOffset.y)`，从正文顶部起手拖拽、露出过 60pt 给一次 `.light`；松手 `scrollViewWillEndDragging` 设置 `targetContentOffset`：露出 ≥ `min(历史块高度 45%, 200pt)` → 落在历史顶部（`historyTopOffset` = 留白高度 − adjustedTop）+ `.rigid`，否则弹回正文顶部；由 UIScrollView 自己减速到目标，无惯性时用 `UIView.animate` 弹簧收尾（减弱动态效果时改 0.18s 淡动）；
-- 仅在「拖拽起手点在正文顶部 4pt 内」才判定为主动下拉（轻震/rigid）；展开后历史区作为长文档可自由停留阅读；正文区惯性落点若会滑进历史区则收在正文顶部（历史只能靠主动下拉出现）；
-- 历史顶部上方的 12 行留白不允许停住：`clampScrollToReadingRange` 只负责把落在留白区的 offset 收回历史顶部；
-- 无历史时不下拉；新内容收录（`scrollTopToken`）回到正文顶部；
-- 写回：`textViewDidChange` 只取 `prefixLength` 之后的正文写回 `store.text`，不在输入中重套属性（避免打断中文输入法组合态）。
+- 触发：`NoteStore.replaceCurrent` 整页替换时，把被替换掉的旧 `text` 写成 `Documents/历史-YYYYMMDD-HHmmss.txt`（UTF-8，原文照录，不加时间戳到正文里）；同秒重名自动加 `_1` 序号。
+- 上限：`maxHistoryCount = 10`；`trimHistoryFiles` 按文件名（时间戳）排序，超出 10 条删最旧。
+- 可见性：Info.plist 已开 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，用户可在「文件」App → 落纸 里看到并取用这些 TXT。
+- 迁移：旧版 `history.txt`（`\u{1F}` 分隔多条）启动时分别写成历史 TXT（从旧到新给时间文件名）后删除；旧 `Snapshots/` 启动快照目录一并清理。
+- 界面代码中不再存在任何 history 状态、下拉手势、颜色渐变与吸附逻辑；`EditorView` 只负责显示/编辑当前 `text`（外部整页替换时灌入并滚回顶部，自己输入时不回灌以免打断中文输入法组合态）。
 
 ## 5. 编辑菜单（任意位置长按 + 层级菜单）
 
@@ -94,9 +89,10 @@ MinimalTXTApp
 - 弹窗：`BigBangSheetController`（`UIViewController`）承载 SwiftUI 内容 + `ChipBoardView`，由 `RootView` 通过 `present(controller, animated: true)` 弹出系统原生 `UISheetPresentationController`：
   - `detents = [自定义 medium(0.52), 自定义 large(maximumDetentValue - 44)]`，默认半屏；
   - `largestUndimmedDetentIdentifier = medium`：半屏不变暗、透出原文，拉大到全屏才变暗；
-  - `prefersGrabberVisible = true`（系统横条，点按切档位、拖动跟手）、`preferredCornerRadius = 34`、`prefersScrollingExpandsWhenScrolledToEdge = false`；
-  - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩。
-  - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`。
+  - 顶部横条直接用系统官方 grabber（`prefersGrabberVisible = true`，不再自绘）；圆角不覆写、内容不铺不透明底色（露出系统 sheet 材质），`prefersScrollingExpandsWhenScrolledToEdge = false`；
+  - 词块滚动区 `ChipBoardView` 用 `CAGradientLayer` 做顶部/底部边缘柔化（和首页同款渐隐，不用实色遮罩）；细滚动条仍在右侧；
+  - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩；**划选代码（`handleSelect` / `chipID` / 手势委托 / 划选时 `isScrollEnabled = false` 冻结滚动）已固化，不要改**；
+  - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`（delegate 在 `viewDidAppear` 挂载）。
 
 ## 8. 自检：容易出错的地方
 

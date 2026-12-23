@@ -25,30 +25,15 @@ struct BigBangSheetContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            grabber
             header
             chipBoard
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(.systemBackground))
+        // 不铺自定义底色：露出系统 sheet 自己的材质（iOS 26 Liquid Glass），
+        // 与「文件」等系统弹窗一致；顶部横条也交回系统 grabber
         .onDisappear {
             hideIndicatorTask?.cancel()
         }
-    }
-
-    /// 顶部横条：按系统官方尺寸自绘（40 × 5pt 胶囊），比系统默认 grabber 更清晰；
-    /// 不拦截触摸，落在横条上的拖动仍由系统 sheet 的 pan 接手。
-    private var grabber: some View {
-        Capsule()
-            .fill(Color(uiColor: UIColor { trait in
-                trait.userInterfaceStyle == .dark
-                    ? UIColor(white: 1, alpha: 0.35)
-                    : UIColor(white: 0, alpha: 0.28)
-            }))
-            .frame(width: 40, height: 5)
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity)
-            .allowsHitTesting(false)
     }
 
     private var header: some View {
@@ -71,7 +56,8 @@ struct BigBangSheetContent: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
-        .padding(.top, 10)
+        // 顶部留给系统官方 grabber（横条），标题落在其下方
+        .padding(.top, 18)
         .padding(.bottom, 10)
     }
 
@@ -227,10 +213,9 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         sheet.selectedDetentIdentifier = medium.identifier
         // 半屏不变暗，原文仍可见；拉到全屏才变暗
         sheet.largestUndimmedDetentIdentifier = medium.identifier
-        // 横条改用内容顶部自绘的官方尺寸胶囊（见 BigBangSheetContent.grabber），
-        // 关闭系统 grabber 避免出现两条
-        sheet.prefersGrabberVisible = false
-        sheet.preferredCornerRadius = 34
+        // 顶部横条直接用系统官方 grabber（点按切换档位、拖动跟手），不再自绘；
+        // 圆角等外观也不覆写，全部按系统官方 sheet 默认值
+        sheet.prefersGrabberVisible = true
         // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
         sheet.prefersScrollingExpandsWhenScrolledToEdge = false
     }
@@ -247,6 +232,8 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
 final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
+
+    private let edgeFadeLayer = CAGradientLayer()
 
     private var chips: [BangChip] = []
     private var picked: Set<Int> = []
@@ -284,6 +271,17 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private func setup() {
         backgroundColor = .clear
         clipsToBounds = true
+
+        // 边缘柔化：词块滚动区顶部/底部渐隐淡出（和首页同样的渐隐做法，不用实色遮罩）
+        edgeFadeLayer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.clear.cgColor
+        ]
+        edgeFadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        edgeFadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.mask = edgeFadeLayer
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.backgroundColor = .clear
@@ -414,9 +412,24 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         if scrollView.contentSize != target {
             scrollView.contentSize = target
         }
+        updateEdgeFade()
     }
 
-    // MARK: - 手势
+    /// 词块区上下边缘的渐隐范围：顶部贴近标题、底部贴近面板底边。
+    private func updateEdgeFade() {
+        let size = bounds.size
+        guard size.height > 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeFadeLayer.frame = bounds
+        let height = size.height
+        let topEnd = min(14 / height, 0.45)
+        let bottomStart = max(1 - 22 / height, topEnd + 0.05)
+        edgeFadeLayer.locations = [0, NSNumber(value: topEnd), NSNumber(value: bottomStart), 1]
+        CATransaction.commit()
+    }
+
+    // MARK: - 手势（已固化：点按 / 滑动选词与冻结滚动逻辑已跑通，不要改动）
 
     @objc private func handleSelect(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)

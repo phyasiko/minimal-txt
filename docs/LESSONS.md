@@ -8,15 +8,15 @@
 
 ## 一、项目一句话
 
-「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；历史最多 3 条，作为只读前缀排在正文上方，在首页下拉实时滑出。
+「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.0 (build 12)`，显示名 `落纸`。
+当前版本 `3.1 (build 13)`，显示名 `落纸`。
 
 ---
 
 ## 二、用户已确认的真实需求（按优先级，别记错）
 
-1. **整页替换**：点进去直接读取剪贴板内容，自动替换整页；不追加、不加时间戳、不加任何装饰。最多保留一条历史，首页顶部使劲下拉拉出上一页单页历史。
+1. **整页替换**：点进去直接读取剪贴板内容，自动替换整页；不追加、不加时间戳、不加任何装饰。界面只保留首页（不要历史页、不要首页历史前缀），旧页存成 App 文件夹里的 TXT（`历史-时间戳.txt`），最多 10 条、超出删最旧。
 2. **菜单极简**：分享/选字菜单里的简⇄繁、学习、自动填充、查询、翻译、搜索网页、共享等系统项全部不要；只留拷贝/剪切/粘贴/全选 + 大爆炸 + 存到文件夹。展开子菜单里只有大爆炸和存到文件夹，不要重复基础编辑项。
 3. **手感**：历史页下拉要 Q 弹、有阻力、适中不弱的系统震动；历史页是整页替换，不是抽屉/浮层。
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
@@ -33,10 +33,10 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 |---|---|---|
 | `Config/Info.plist` | `CFBundleDisplayName=落纸`；`LSHandlerRank=Owner` 支持直接打开 .txt | 显示名改这里 |
 | `MinimalTXT/Core/Brand.swift` | `Brand.displayName = "落纸"` | 显示名集中定义 |
-| `MinimalTXT/Core/NoteStore.swift` | 当前页/历史页、剪贴板收录、落盘、迁移、快照 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
-| `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装、下拉手势、触感、长按菜单、`topEdgeEffect(.soft)` | 见第五节踩坑；**已无自建遮罩** |
-| `MinimalTXT/App/RootView.swift` | 当前页/历史页切换、转场、减弱动态效果、历史页 `HistoryPageView` | 见第五节踩坑 |
-| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸分词选词 sheet | 词块触控目标 ≥44pt、无障碍标签 |
+| `MinimalTXT/Core/NoteStore.swift` | 当前页、剪贴板收录、落盘、历史 TXT（最多 10 条）、迁移 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
+| `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、键盘三胶囊工具栏 | 见第五节踩坑；**已无历史下拉、无自建遮罩** |
+| `MinimalTXT/App/RootView.swift` | 只有首页、大爆炸/文件导出入口、减弱动态效果 | 无历史页/转场 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（系统 grabber、边缘柔化、词块划选） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
 | `MinimalTXT/Core/FolderSaver.swift` | 文件夹授权 + bookmark | 失败要让用户重选，不静默丢数据 |
 | `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
 | `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 2.7`，`CURRENT_PROJECT_VERSION = 9`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 13`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -318,6 +318,8 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | C5 | 安全区只算一次；要盖到屏幕底边的面板用 `.ignoresSafeArea()` |
 | C6 | 系统手势 vs 自定义手势：`gestureRecognizerShouldBegin` 按位移方向分工 |
 | C7 | 键盘/文件选择器/弹窗的 present 时机：先 `resignFirstResponder()`，等键盘收完再 present |
+| C8 | 大爆炸划选与冻结滚动逻辑已固化：除用户点名外不要改；改外观（grabber、圆角、背景、边缘柔化、滚动条）不碰手势代码 |
+| C9 | 弹窗内容不要铺不透明 `systemBackground` 盖住系统 sheet 材质；grabber 用系统官方 `prefersGrabberVisible = true`，不自绘 |
 
 ### D. 推完之后
 
@@ -382,6 +384,18 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 ### 44. 划选时不要把「滚动手势」一起放行；抬手的点击判定要看总位移
 - 现象：大爆炸横向划选后往下拖选，词块区同时滚动，很难选竖向的词；松手时还容易误触发 anchor toggle，把已选中的词取消。
 - 解法：划选手势 `.began` 时直接 `scrollView.isScrollEnabled = false` 冻结内容，`.changed` 不再要求横向占优（任意方向均可从 anchor 扩选），`.ended/.cancelled/.failed` 恢复滚动且不动 `picked`；只有总位移 < 6pt 才当点按 toggle。
+
+### 45. 用户明确「历史记录一直做不好」→ 取消全部历史 UI，只留首页；历史改为 App 文件夹里的 TXT
+- 用户要求：界面只保留首页，取消历史页与各种历史 UI/手势；旧页直接以 TXT 存进 App 文件夹（Documents，文件 App 里可见），最多 10 条，超出自动删。
+- 做法：`NoteStore` 删除 `history`、`history.txt`、`Snapshots/`；`replaceCurrent` 时 `archiveHistory` 写 `历史-YYYYMMDD-HHmmss.txt`（同秒重名加序号），`trimHistoryFiles` 按文件名排序只留 10 条。旧 `history.txt` 启动时迁移成历史 TXT 再删除。
+- `EditorView` 回归简单版：只有正文，`sync` 仅在有外部文本变化时灌入并重置选区；`textViewDidChange` 只回写 `store.text`，不重套属性（保输入法组合态）。
+- 教训：同类需求反复被打回时，优先按用户新方案**整套删干净**，不要在半成品上继续修补。
+
+### 46. 大爆炸「横条丑」→ 用系统官方 grabber + 系统 sheet 材质；划选代码固化
+- 系统 `UISheetPresentationController` 自带官方 grabber：`sheet.prefersGrabberVisible = true` 即可（点按切档、拖动跟手）。不要再自绘胶囊，也不要覆写 `preferredCornerRadius`（让系统按 iOS 26 默认外观来）。
+- 内容视图不要 `.background(Color(.systemBackground))`：那会把系统 sheet 自己的材质（iOS 26 半透明/玻璃）盖成一块死白，看起来就不像官方弹窗。保持背景透明，露出 sheet 材质。
+- 边缘柔化：在 `ChipBoardView.layer` 上加 `CAGradientLayer` mask（clear → black → black → clear，顶部约 14pt、底部约 22pt），与首页 `SoftEdgeTextView` 同一套做法，不用实色遮罩。
+- **固化**：大爆炸划选逻辑（`ChipBoardView.handleSelect`、`chipID(at:)`、`gestureRecognizerShouldBegin` / `shouldRecognizeSimultaneouslyWith`、划选开始 `scrollView.isScrollEnabled = false` 冻结滚动、结束恢复）是已跑通的关键代码，**未经用户点名不要再改**；只允许改外观/布局/滚动条/边缘柔化。
 
 ## 六、新的提问给轮转后的自己
 
