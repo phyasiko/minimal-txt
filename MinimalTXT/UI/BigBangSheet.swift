@@ -216,7 +216,7 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
 
     private func installWindowShieldIfNeeded() {
         guard shield.superview == nil,
-              let host = presentationController?.presentingViewController?.view
+              let host = presentationController?.presentingViewController.view
                 ?? view.window?.rootViewController?.view
         else { return }
         shield.backgroundColor = .clear
