@@ -1,0 +1,73 @@
+name: Build Unsigned IPA
+
+# 只手动触发：没有明确指令时不会自动构建。
+# 用法：Actions → Build Unsigned IPA → Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建未签名 IPA
+    # 公开仓库用 macos-26-intel：macos-latest 经常排队超时，Intel 镜像秒开。
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 工具链自检
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Archive（不签名）
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project MinimalTXT.xcodeproj \
+            -scheme MinimalTXT \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MinimalTXT.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: 打包 IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/MinimalTXT.xcarchive/Products/Applications/MinimalTXT.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qr "$GITHUB_WORKSPACE/MinimalTXT-unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/MinimalTXT-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/MinimalTXT-unsigned.ipa"
+
+      - name: 产物校验
+        run: |
+          set -euo pipefail
+          unzip -l MinimalTXT-unsigned.ipa | head -20
+          unzip -l MinimalTXT-unsigned.ipa | grep -q "Payload/MinimalTXT.app/MinimalTXT$"
+          unzip -l MinimalTXT-unsigned.ipa | grep -q "Payload/MinimalTXT.app/dict.txt"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinimalTXT-unsigned-ipa
+          path: MinimalTXT-unsigned.ipa
+          if-no-files-found: error

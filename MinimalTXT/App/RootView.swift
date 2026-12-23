@@ -1,0 +1,114 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct RootView: View {
+    @ObservedObject var store: NoteStore
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var inbox = ImportInbox.shared
+    @StateObject private var folderSaver = FolderSaver.shared
+
+    @State private var bangPayload: BangPayload?
+    @State private var showFolderPicker = false
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.systemBackground)
+                .ignoresSafeArea()
+
+            EditorView(
+                store: store,
+                onBigBang: { selection in openBigBang(selection) },
+                onSaveToFolder: { saveToFolder() }
+            )
+
+            if store.text.isEmpty {
+                Text("粘贴进来，或者直接开始写")
+                    .font(.system(size: EditorStyle.fontSize))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .padding(.leading, EditorStyle.insetLeft)
+                    .padding(.top, EditorStyle.insetTop)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = store.toast {
+                ToastView(message: toast.message)
+                    .padding(.bottom, 20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.toast)
+        .sheet(item: $bangPayload) { payload in
+            BigBangSheet(payload: payload) { action in
+                handleBangAction(action)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(.ultraThinMaterial)
+        }
+        .fileImporter(
+            isPresented: $showFolderPicker,
+            allowedContentTypes: [.folder]
+        ) { result in
+            handleFolderResult(result)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                store.captureClipboardIfNeeded()
+                store.consumePendingImport()
+            case .inactive:
+                store.commitComposition()
+            case .background:
+                store.flush()
+            @unknown default:
+                break
+            }
+        }
+        .onChange(of: inbox.url) { _, _ in
+            store.consumePendingImport()
+        }
+        .onAppear {
+            store.captureClipboardIfNeeded()
+        }
+    }
+
+    // MARK: - 大爆炸
+
+    private func openBigBang(_ selection: String) {
+        let chosen = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = chosen.isEmpty ? store.text : chosen
+        let clipped = String(source.prefix(1500))
+        let chips = BigBang.explode(clipped)
+        guard !chips.isEmpty else { return }
+        bangPayload = BangPayload(chips: chips)
+    }
+
+    private func handleBangAction(_ action: BangAction) {
+        switch action {
+        case .copy(let value):
+            store.copyToPasteboard(value)
+        case .insert(let value):
+            store.insertInline(value)
+        }
+    }
+
+    // MARK: - 存到文件夹
+
+    private func saveToFolder() {
+        if folderSaver.write(store.text) {
+            store.showToast("已保存到「\(folderSaver.folderName ?? "文件夹")」")
+        } else {
+            // 没授权过、或授权失效：走系统选择器选一次
+            showFolderPicker = true
+        }
+    }
+
+    private func handleFolderResult(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        guard folderSaver.adopt(url) else { return }
+        _ = folderSaver.write(store.text)
+        store.showToast("已保存到「\(folderSaver.folderName ?? url.lastPathComponent)」")
+    }
+}
