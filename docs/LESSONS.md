@@ -19,10 +19,10 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 1. **整页替换**：点进去直接读取剪贴板内容，自动替换整页；不追加、不加时间戳、不加任何装饰。界面只保留首页（不要历史页、不要首页历史前缀），旧页存成 App 文件夹里的 TXT（`历史-时间戳.txt`），最多 10 条、超出删最旧。
 2. **菜单极简**：分享/选字菜单里的简⇄繁、学习、自动填充、查询、翻译、搜索网页、共享等系统项全部不要；只留系统默认的拷贝/剪切/粘贴/全选，不加「更多」分组（v3.1 build 15 起不再有「存到文件夹」）。
 3. **手感**：历史页下拉要 Q 弹、有阻力、适中不弱的系统震动；历史页是整页替换，不是抽屉/浮层。
-4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
+4. **规范（最高准则）**：**这个软件的设定参考苹果官方的以及苹果官方推荐**（用户明确要求记入准则）。以 Apple 官方 Human Interface Guidelines 与官方推荐 API / 生命周期用法为准（developer.apple.com），做修改前先对照官方依据；优先用系统提供的 API 与默认动画/手势，不自写替代方案；若通用建议与用户已确认的真实需求冲突，以用户确认为准并在文档说明取舍。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
-7. **大爆炸弹窗期间**：App 进后台或被关闭时弹窗自动关闭（build 22）；点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、词块起手任意方向划选（build 21）、按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
+7. **大爆炸弹窗期间**：App 进后台或被关闭时弹窗自动关闭（build 22；官方依据：[UIScene.didEnterBackgroundNotification](https://developer.apple.com/cn/documentation/uikit/uiscene/didenterbackgroundnotification) 要求返回前「清理场景的用户界面」，随后 UIKit 拍摄 App 切换器快照；[ScenePhase](https://developer.apple.com/cn/documentation/swiftui/scenephase) 官方示例在 `.background` 做清理；[dismiss(animated:completion:)](https://developer.apple.com/cn/documentation/uikit/uiviewcontroller/dismiss(animated:completion:)) 由呈现控制器处理关闭、completion 在 `viewDidDisappear` 后调用）；点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、词块起手任意方向划选（build 21）、按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -487,6 +487,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 覆盖范围：进后台（含锁屏）、从后台被系统杀掉、上划关闭 App（都会经过 `.background`）；若进程被直接终止，弹窗随进程消失，重启后 `@State` 重新初始化也不会残留。
 - 版本：3.1 build 22（两处 `CURRENT_PROJECT_VERSION=22`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：弹窗打开时切后台 / 锁屏 / 上划关闭 App，再回前台确认弹窗已关、键盘锁已释放、右下角按钮恢复显示。
+- 官方依据核对（按准则第 4 条）：`UIScene.didEnterBackgroundNotification` / `sceneDidEnterBackground(_:)` 明确要求在返回后拍 App 切换器快照前「清理场景的用户界面」；SwiftUI `ScenePhase` 官方示例即在 `.background` 做资源/界面清理；`UIViewController.dismiss(animated:completion:)` 说明在被呈现控制器上调用会转交呈现控制器处理、completion 在 `viewDidDisappear` 后触发。因此 `.background` + `dismiss(animated: false)` + completion 清理符合 Apple 官方推荐，无需改用 `applicationWillTerminate`。
 
 ## 六、新的提问给轮转后的自己
 
