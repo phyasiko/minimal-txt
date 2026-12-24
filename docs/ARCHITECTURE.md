@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 32）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 33）
 
-> 显示名「落纸」，版本 3.1（build 32）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 33）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -110,6 +110,7 @@ MinimalTXTApp
   - v3.1 build 28：`RootView` 空态占位文案由「粘贴进来，或者直接开始写」精简为「直接开始写」，去掉粘贴引导；注释同步，正文入口与剪贴板收录逻辑未动。
   - v3.1 build 27：针对 medium ↔ large 过渡瞬闪做最小隔离，不动静止态语义色与系统原生切档：`ChipBoardView` 新增 `updateDetentMaskFreeze()`，`layoutSubviews` 检测到 `bounds.height` 变化时临时 `layer.mask = nil`（避开 `edgeFadeLayer` 强制离屏合成导致半透明 `secondarySystemFill` 瞬亮），每次高度变化重置 0.18s 恢复任务，高度稳定后包 `CATransaction.setDisableActions(true)` 调 `updateEdgeFade()` 并恢复 `layer.mask = edgeFadeLayer`；首次布局记基线不触发，滚动词块高度不变不触发。
   - v3.1 build 26：后台关弹窗时机从 SwiftUI `scenePhase == .background` 移到 `AppDelegate.applicationDidEnterBackground(_:)`（Apple 官方在返回后才拍切换器快照；SwiftUI scenePhase 通知更晚，dismiss 被拖到回前台才生效、重开时闪现）；新增 `BigBangSheetController.dismissActiveForBackground()` 沿呈现链查找并同步 dismiss，`dismissForAppBackground()` 改为先同步触发 `onDismissed` 清 `@State` 再无动画 dismiss。
+  - v3.1 build 33：`BigBangSheetContent.chipBoard` 加 `.frame(maxHeight: .infinity)` 铺满 sheet，解决 `ChipBoardView.bounds.height` 不随切档变化导致 build 27/29/32 过渡期冻结与背衬从未触发的根因，恢复延时 0.18s→0.35s；底部零遮罩。`RootView` 空态 `PenTouchPaperMark` 居中放大到 96×96 并水平镜像（笔杆在右、笔尖朝左下落笔点）。
   - v3.1 build 32：pstack 审视后全量优化——后台 `store.flush()` 并入 `AppDelegate.applicationDidEnterBackground(_:)`（由 `RootView.onAppear` 注册 `AppDelegate.activeStore`，`scenePhase` 去掉 `.background` 分支）；过渡期背衬加固：`clearChipLabelBackgrounds()` 同时清空 `UILabel.backgroundColor` 与 `layer.backgroundColor`，切档每帧复写，保证背衬不被系统反盖；删七处死代码（`BangAction`、`FlowLayout.swift`、`EditorView.onBigBang`、`NoteStore.insertInline` / `syncPasteboardChangeCount` / `scrollBottomToken`、`ChipBoardView.bottomInset`）；`ToastView` 圆点由写死 `Color.green` 改系统语义色 `Color(.systemGreen)`；手势仲裁、静止态语义色与原生 sheet 未动。
   - v3.1 build 25：用户明确「都用系统自带的，就当作是一个系统的弹窗」。撤销 build 21～24 的全部自定义颜色与自绘方案，恢复 build 19 的 `UILabel` + 纯系统语义色（未选中 `secondarySystemFill`、文字 `.label` / `.secondaryLabel`、选中 `UIColor.tintColor` + `.white`），深浅外观/材质/切档插值全部由系统管理；手势仲裁（build 21）、原生 sheet 切档（build 20）、后台关弹窗（build 22）保持不变。
 ## 8. 自检：容易出错的地方

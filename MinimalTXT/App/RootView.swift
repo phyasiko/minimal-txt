@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 
 struct RootView: View {
-    /// 空态矢量标记（替代原占位文案）的额外上边距：落在状态栏下方，与正文首行齐平。
-    private let safeTopPadding: CGFloat = 54
-
     // 品牌名统一在 Brand.displayName，改一处即可。
 
     @ObservedObject var store: NoteStore
@@ -33,14 +30,15 @@ struct RootView: View {
             // 铺满整屏（状态栏/底部横条之下），靠 SoftEdgeTextView 的渐隐蒙版柔和收边
             .ignoresSafeArea(.container, edges: [.top, .bottom])
 
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            // 空态矢量图形居中显示；一有文字立即消失
             if store.text.isEmpty {
                 PenTouchPaperMark()
-                    .padding(.leading, EditorStyle.insetLeft)
-                    .padding(.top, EditorStyle.insetTop + safeTopPadding)
                     .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottomTrailing) {
             if bangController == nil {
                 bangButton
@@ -170,22 +168,22 @@ struct RootView: View {
 
 // MARK: - 首页空态矢量标记
 
-/// 「在纸张上要落笔」的纯矢量图形：一支钢笔笔尖悬在纸面基线上方，正对落笔点。
+/// 「在纸张上要落笔」的纯矢量图形：笔杆在右、笔尖朝左下方悬在纸面基线上方正对落笔点。
 /// 全部由 SwiftUI `Path` 绘制，颜色用系统语义色 `.tertiaryLabel`（深浅外观自适应），
-/// 不使用任何文字、SF Symbol 或自写 RGB；只在首页全文为空时显示，一有文字立即消失。
+/// 不使用任何文字、SF Symbol 或自写 RGB；居中于首页，一有文字立即消失。
 private struct PenTouchPaperMark: View {
     private static let ink = Color(.tertiaryLabel)
 
     var body: some View {
         ZStack {
             Path { p in
-                // 笔尖（尖端正对纸面落笔点，尚未触纸）
-                let tip = CGPoint(x: 27, y: 34)
-                let leftWing = CGPoint(x: 20.6, y: 19.2)
-                let rightWing = CGPoint(x: 12.2, y: 27.6)
-                let shoulder = CGPoint(x: 14.3, y: 21.3)
-                let leftTail = CGPoint(x: 13.5, y: 12.1)
-                let rightTail = CGPoint(x: 5.1, y: 20.5)
+                // 笔尖（尖端正对左下方的纸面落笔点，尚未触纸）
+                let tip = CGPoint(x: 37.1, y: 74.2)
+                let leftWing = CGPoint(x: 51.1, y: 41.9)
+                let rightWing = CGPoint(x: 69.4, y: 60.2)
+                let shoulder = CGPoint(x: 64.8, y: 46.5)
+                let leftTail = CGPoint(x: 66.5, y: 26.4)
+                let rightTail = CGPoint(x: 84.9, y: 44.7)
 
                 p.move(to: leftTail)
                 p.addLine(to: leftWing)
@@ -197,22 +195,22 @@ private struct PenTouchPaperMark: View {
                 p.addLine(to: rightWing)
 
                 // 笔尖中缝
-                p.move(to: CGPoint(x: 24.9, y: 31.9))
-                p.addLine(to: CGPoint(x: 15.7, y: 22.7))
+                p.move(to: CGPoint(x: 41.7, y: 69.6))
+                p.addLine(to: CGPoint(x: 61.8, y: 49.5))
 
                 // 纸面基线
-                p.move(to: CGPoint(x: 4, y: 38))
-                p.addLine(to: CGPoint(x: 40, y: 38))
+                p.move(to: CGPoint(x: 8.7, y: 82.9))
+                p.addLine(to: CGPoint(x: 87.3, y: 82.9))
             }
-            .stroke(Self.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            .stroke(Self.ink, style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
 
             // 落笔点
             Path { p in
-                p.addEllipse(in: CGRect(x: 25.7, y: 36.7, width: 2.6, height: 2.6))
+                p.addEllipse(in: CGRect(x: 34.3, y: 80.0, width: 5.7, height: 5.7))
             }
             .fill(Self.ink)
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 96, height: 96)
         .accessibilityHidden(true)
     }
 }

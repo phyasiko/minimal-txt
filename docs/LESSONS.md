@@ -615,6 +615,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 真机确认点：进后台前 0.4s 内输入不丢；切档中途词块不再亮到 `(116,116,116)`、不出现黑白反色；首页空态落笔矢量、复制按钮、Toast、划选与后台关弹窗均不变。
 - 构建结果：run `51541107911`（commit `6068827`），2m4s 一次成功（Checkout/工具链自检/Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build32-unsigned.ipa`，961,485 字节，SHA256 `4b156fffe183f47009c3b5fb1b0912001893798fd4a705db59e2d8fadd9b372b`，`unzip -t` 无错，`CFBundleDisplayName=落纸` / `CFBundleIdentifier=com.phyasiko.minimaltxt` / `CFBundleShortVersionString=3.1` / `CFBundleVersion=32` / `MinimumOSVersion=17.0`，arm64 `cffaedfe`，`dict.txt` 1,787,593 字节。
 
+### 67. v3.1 build 33：空态图标居中改向；词块区铺满 sheet 修正「过渡冻结从未触发」的根因
+- 用户三点反馈：① 空态大图标放首页正中间，手往右、指往左；② 弹窗下半部分仍有遮罩，要求彻底去除；③ 录屏中半屏→全屏的闪烁依旧存在，方案无效。
+- **根因（`principle-attack-the-premise`）**：build 27/29/32 的过渡期方案都靠 `ChipBoardView.updateDetentMaskFreeze()` 以 `bounds.height` 变化感知切档，但 `BigBangSheetContent.chipBoard` 从未铺满 sheet（缺 `.frame(maxHeight: .infinity)`），SwiftUI 按内容高度布局 → 切档时 `bounds.height` 不变 → 摘 `layer.mask` 与不透明背衬**从未真正触发**。同一处布局缺陷同时解释了「过渡方案无效」与「下半部分出现与词块区割裂的空白/疑似遮罩」；`edgeFadeLayer` 自 build 30 起已只有顶部 `[clear, black]` 两段，底部确无渐隐。
+- 改动：
+  1. `BigBangSheetContent.chipBoard` 加 `.frame(maxHeight: .infinity)`：词块区铺满标题栏以下整个 sheet，底部零遮罩，且切档时 `bounds.height` 随 sheet 连续变化，过渡冻结与背衬才真正生效；恢复延时 0.18s → 0.35s 覆盖系统弹簧余振。
+  2. `RootView` 空态 `PenTouchPaperMark` 从 topLeading 定位改为首页正中 `.overlay`；44×44 → 96×96，路径水平镜像（笔杆尾在右上、笔尖朝左下落笔点，即「手往右、指往左」），线宽 2.6、落笔点 5.7；仍只用系统语义色 `.tertiaryLabel`，有文字即消失。
+- 教训：连续几版叠加过渡期方案都不见效时，先验证「触发条件本身是否成立」，而不是继续给同一条未运行的路径加补丁。用户那段录屏属 build 28 时代（build 30 才撤底部遮罩、build 33 才修触发条件），需装 build 33 重测。
+- 版本：3.1 build 33（两处 `CURRENT_PROJECT_VERSION=33`）。按用户「优化完成之后提交编译」一次 commit、一次 push、一次 `build.yml`。
+- 真机确认点：首页空态大图标居中、笔杆在右笔尖朝左、有文字即消失；弹窗底部无任何渐隐；半屏↔全屏拖动全程词块不再亮到 `(116,116,116)`。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

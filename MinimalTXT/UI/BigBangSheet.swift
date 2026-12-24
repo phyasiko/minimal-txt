@@ -70,6 +70,9 @@ struct BigBangSheetContent: View {
     }
 
     /// 词块区：原生 UIScrollView + 自加手势，实现「点按选中 / 横向划动逐词选中」。
+    /// 必须铺满标题栏以下的整个 sheet 高度：① 底部没有任何附加遮罩，词块与内容自然延伸到弹窗底边；
+    /// ② 切档时 `ChipBoardView.bounds.height` 才会随 sheet 连续变化，过渡期冻结与不透明背衬才能真正触发
+    ///（此前没有这一行，词块区按内容高度布局、切档时高度不变，两套过渡期方案都从未生效）。
     private var chipBoard: some View {
         ChipBoardViewRepresentable(
             chips: payload.chips,
@@ -81,6 +84,7 @@ struct BigBangSheetContent: View {
                 handleBoardScroll(offset: offset, height: height)
             }
         )
+        .frame(maxHeight: .infinity)
         .overlay(alignment: .topTrailing) {
             GeometryReader { viewport in
                 thinScrollIndicator(viewportHeight: viewport.size.height)
@@ -710,7 +714,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     /// 切档/跟手拖动高度插值期间：摘掉 `layer.mask` 离屏合成，并启用不透明词块背衬，
     /// 避开半透明 `secondarySystemFill` 因 sheet 材质插值瞬亮；
-    /// 高度停止变化约 0.18s 后一并恢复 mask 与系统语义色。系统原生切档手势与物理感都不动。
+    /// 高度停止变化约 0.35s（覆盖系统弹簧余振）后一并恢复 mask 与系统语义色。
+    /// 注意：依赖 `BigBangSheetContent.chipBoard` 铺满剩余高度，否则 bounds.height 不随切档变化、这里不会触发。
     private func updateDetentMaskFreeze() {
         let height = bounds.height
         guard height > 1 else { return }
@@ -748,7 +753,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             CATransaction.commit()
         }
         maskRestoreWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     private func layoutChips(width: CGFloat) {
@@ -793,8 +798,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 词块区上下边缘的固定柔和渐隐（与首页 `SoftEdgeTextView` 同款做法）：
-    /// 不再随「是否可滚动」或滚动位置收起——内容没填满半屏时，往上滑也能看到边缘模糊过渡。
+    /// 词块区仅顶部 16pt 柔和渐隐：词块向上滚入「大爆炸 / 复制」导航栏时淡出；
+    /// 底部不加任何遮罩，词块自然显示到弹窗底边。
     private func updateEdgeFade() {
         let size = bounds.size
         guard size.height > 1 else { return }
