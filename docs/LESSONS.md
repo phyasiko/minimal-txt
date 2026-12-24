@@ -544,6 +544,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：**需要在进后台时消失的界面，清理入口必须在 `applicationDidEnterBackground(_:)` / `sceneDidEnterBackground(_:)` 返回前执行**，不能只依赖 SwiftUI `scenePhase`；且不要在后台 dismiss 的 completion 里清 SwiftUI 状态，后台 completion 可能延迟到回前台。
 - 版本：3.1 build 26（两处 `CURRENT_PROJECT_VERSION=26`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：弹窗打开时切后台 → 切回 App 切换器看快照已无弹窗；上划关闭软件再重开，启动第一帧不再闪现弹窗；弹窗期间切后台回前台后按钮与键盘锁状态正常。
+- 构建补充（run `51525950165`）：自检 A/B/C 通过后一次 push（`35b5cc5..fbe68af`，含 build 25 系统语义色回归与 build 26 后台关闭时机修复）+ 一次 workflow 触发，构建 1m40s 一次成功；产物 `/workspace/落纸-v3.1-build26-unsigned.ipa` 958,221 字节，SHA256 `7edae742f419435dce375950f06940df763c4b94bfaa23f20413bc5ea41ac0ec`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=26` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
 
 ## 六、新的提问给轮转后的自己
 
