@@ -624,6 +624,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：连续几版叠加过渡期方案都不见效时，先验证「触发条件本身是否成立」，而不是继续给同一条未运行的路径加补丁。用户那段录屏属 build 28 时代（build 30 才撤底部遮罩、build 33 才修触发条件），需装 build 33 重测。
 - 版本：3.1 build 33（两处 `CURRENT_PROJECT_VERSION=33`）。按用户「优化完成之后提交编译」一次 commit、一次 push、一次 `build.yml`。
 - 真机确认点：首页空态大图标居中、笔杆在右笔尖朝左、有文字即消失；弹窗底部无任何渐隐；半屏↔全屏拖动全程词块不再亮到 `(116,116,116)`。
+- 构建结果：run `51542859886`（commit `28da2b7`），2m30s 一次成功（Checkout/工具链自检/Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build33-unsigned.ipa`，961,444 字节，SHA256 `0fa74eef297ca3561ca51bc6903bd6996e315165da98e66b279540538185ec5c`，`unzip -t` 无错，`CFBundleDisplayName=落纸` / `CFBundleIdentifier=com.phyasiko.minimaltxt` / `CFBundleShortVersionString=3.1` / `CFBundleVersion=33` / `MinimumOSVersion=17.0`，arm64 `cffaedfe`，`dict.txt` 1,787,593 字节。
 
 ## 六、新的提问给轮转后的自己
 
