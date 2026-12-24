@@ -315,6 +315,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | B11 | **SwiftUI struct 里不能 `[weak self]`** | `View` 是 struct，`weak` 只能用于 class / 类约束协议；回调改成捕获类成员（如 `store`）或不用 weak，别对着 `self` 写 `[weak self]` | `RootView` 的 `controller.onCopyDone = { [weak self] ... }` → `'weak' may only be applied to class and class-bound protocol types, not 'RootView'` |
 | B12 | **不要覆盖 `UIScrollView.panGestureRecognizer.delegate`，也不要对系统 sheet 的 pan 造 failure requirement** | UIScrollView 在系统 sheet 里的 pan delegate 由 UIKit 管理；改成自己的对象 + `shouldBeRequiredToFailBy` 返回 true 会与 sheet 的 pan 形成冲突 → 运行时闪退（v2.8 用户点大爆炸即闪退）。纵向滚不动要查自己的 contentSize，不要动系统手势 | v2.8 崩溃，v2.9 回退 |
 | B13 | **`UIScrollView` 用 `contentLayoutGuide` 约束子视图时，内容高度必须由 Auto Layout 能算出** | 子视图若是手动 frame（label 没有约束），contentView 高度被算成 0 → `contentSize` 被重置成 0 → 滚不动。要么全约束，要么全手动：给 scrollView 只约束四边，`contentView.frame` 与 `contentSize` 在 `layoutSubviews` 里设 | 大爆炸词块区 v2.7「上下滑不动」的根因 |
+| B14 | **iOS 26 sheet 里 `UILabel.backgroundColor` 的动态色在 medium 档会被重解析成 `.label`** | 需要稳定的自定义背景（如词块底色）时，不设 `UIView.backgroundColor` 动态色，直接写 `label.layer.backgroundColor` 固定不透明 CGColor，深浅两套靠 `userInterfaceStyle` + `traitCollectionDidChange` 切换；`layoutSubviews` 可兜底校准 | 第 57 / 58 条，build 23 黑底黑字 / 白底白字 |
 
 ### C. 逻辑层必查（不是编译错，但会被用户打回）
 
@@ -325,7 +326,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | C3 | 新 UI 处理「减弱动态效果」（`reduceMotion`） |
 | C4 | 可点元素 ≥ 44pt、有 `accessibilityLabel` |
 | C5 | 安全区只算一次；要盖到屏幕底边的面板用 `.ignoresSafeArea()` |
-| C6 | 系统手势 vs 自定义手势：`gestureRecognizerShouldBegin` 按位移方向分工 |
+| C6 | 系统手势 vs 自定义手势：词块区按起手点 `isOnChip(at:)` 判定（不限方向），别按位移方向分工 |
 | C7 | 键盘/文件选择器/弹窗的 present 时机：先 `resignFirstResponder()`，等键盘收完再 present |
 | C8 | 大爆炸划选与冻结滚动逻辑已固化：除用户点名外不要改；改外观（grabber、圆角、背景、边缘柔化、滚动条）不碰手势代码 |
 | C9 | 弹窗内容不要铺不透明 `systemBackground` 盖住系统 sheet 材质；不显示 grabber 横条（`prefersGrabberVisible = false`，参考图里的系统 sheet 顶部是干净的），也不自绘 |
@@ -498,10 +499,26 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法（最小改动，只动 `applyStyle`）：
   - 恢复原文字与选中态处理：`label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)`、`on ? UIColor.tintColor : ...`；删掉 `traitCollectionDidChange`、`chipBackground(for:)`、`resolvedColor` 预解析。
   - 未选中背景改为 `static let chipFill = UIColor { traits in ... }` 动态 provider：**只依赖 `traits.userInterfaceStyle`** 返回不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）。它是动态色，会随系统深浅外观自动重新解析（不会像 build 21 卡在固定浅色）；同时不依赖 sheet detent 插值时的 `userInterfaceLevel`/材质/变暗等 trait，也不透明，因此 medium ↔ large 过程中不会「灰→白→灰」闪烁。
-- 教训：**修动态色闪烁不要把它快照成固定 RGB**；用只依赖稳定 trait（如 `userInterfaceStyle`）的动态 provider + 不透明色，既保留深浅自适应又避开瞬态材质解析。手势部分（build 21）与后台关弹窗（build 22）未动。
+- 教训：**动态色 provider 在 iOS 26 sheet medium 档仍会翻车（见第 58 条）**，本条的「只依赖 userInterfaceStyle 的动态 provider 即可稳定」结论已被 build 24 真机四图证伪；颜色稳定性必须靠固定 CGColor 写 `layer.backgroundColor`。手势部分（build 21）与后台关弹窗（build 22）未动。
 - 版本：3.1 build 23（两处 `CURRENT_PROJECT_VERSION=23`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：浅色与深色外观下词块文字/背景对比清晰；medium ↔ large 拖动过程中词块背景无闪变。
 - 构建补充（run `51521832760`）：用户说「编译」后一次 push（`7a95bfb..6d9c18b`）+ 一次 workflow 触发，构建 2m31s 一次成功；`gh run watch` 中途遇到一次 API 502，按带重试的 watch 继续等待至成功，未重推或重复触发。
+
+### 58. v3.1 build 24：词块背景改固定 CGColor 写 layer，修复 medium 档黑底黑字 / 白底白字
+- 用户四图反馈（build 23）：「我希望在拉动窗口的过程中，它能够保持住现在的状态。文字的那个背景色，它能够保持住现在的状态。」
+- 四图实际像素比对（1260×2736，PIL 采样）：
+  - 深色 large：sheet `(28,28,30)`、词块 `(56,56,60)` = `chipFill.dark` ✓；浅色 large：sheet `(255,255,255)`、词块 `(233,233,235)` = `chipFill.light` ✓；
+  - 浅色 medium：sheet `(252,252,252)`、词块 **`(0,0,0)`**，标题 `.label` 也是 `(0,0,0)` → 黑底黑字；
+  - 深色 medium：sheet `(29,29,29)`、词块 **`(244,244,244)`**，标题 `.label` 也是 `(244,244,244)` → 白底白字。
+- 根因：**medium 档下 `UILabel.backgroundColor` 的动态色（`UIColor(dynamicProvider:)`）被 UIKit / iOS 26 sheet 材质解析成当前 `.label` 的解析色**，与 `label.textColor` 精确同色，词块文字因此几乎不可见；large 档则不触发该解析路径。这也证伪了第 57 条「只依赖 userInterfaceStyle 的动态 provider 就稳定」的结论。
+- 修法（最小改动，只动 `ChipBoardView`）：
+  - 删除 `static let chipFill = UIColor { traits in ... }`；`rebuildChipViews` 不再设 `label.backgroundColor`（UILabel 默认 nil），背景只写 `label.layer.backgroundColor` 固定不透明 CGColor：未选中 `chipFillCGColor(for:)` 按深浅外观返回 `#E9E9EB` / `#38383C`，选中 `selectedFillCGColor = #007AFF`（与 AccentColor 一致），标点清色。
+  - `resolvedInterfaceStyle` 取 `traitCollection.userInterfaceStyle`，`.unspecified` 时退回 `window?.traitCollection` / `UIScreen.main.traitCollection`。
+  - `traitCollectionDidChange` 仅在 `userInterfaceStyle` 变化时 `applyPickedStyles()`；`layoutSubviews` 末调 `syncChipLayerColorsIfNeeded()` 做兜底校准（拖动/布局期间若有外部改写立即补回），且只在 CGColor 不等时赋值，不增加 flicker。
+  - 文字与选中态仍保持原系统动态语义色（`.white` / `.secondaryLabel` / `.label`），遵守用户「恢复原来的文字处理方式」。
+- 教训：**iOS 26 sheet 里要稳定的自定义背景色，不要交给 `UIView.backgroundColor` 动态色，直接给 `layer.backgroundColor` 写固定 CGColor**；深浅自适应用「按 `userInterfaceStyle` 选两套 CGColor + `traitCollectionDidChange` 刷新」实现，既跟系统外观又不被 sheet 材质插值/重解析改写。第 55、57 条的颜色方案均已被本条取代，手势部分不变。
+- 版本：3.1 build 24（两处 `CURRENT_PROJECT_VERSION=24`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：深色/浅色下 large 与 medium 词块文字与背景对比一致（深灰底白字 / 浅灰底黑字）；从 medium 拉到 large 再拉回、以及拖动中途，词块背景全程不闪不变；选中态仍为系统蓝；系统深浅外观切换时词块背景随之更新。
 
 ## 六、新的提问给轮转后的自己
 

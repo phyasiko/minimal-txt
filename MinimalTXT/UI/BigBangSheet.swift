@@ -573,6 +573,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             label.layer.cornerRadius = 7
             label.layer.cornerCurve = .continuous
             label.clipsToBounds = true
+            // 不设 UIView.backgroundColor：背景只写 layer.backgroundColor（固定 CGColor），
+            // 绕开 iOS 26 sheet 在 medium 档对动态 UIView 背景色的重解析
             label.isUserInteractionEnabled = false
             contentView.addSubview(label)
             chipViews[chip.id] = label
@@ -586,27 +588,64 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 未选中词块背景：动态 provider 只依赖 `userInterfaceStyle`，返回不透明色。
-    /// - 跟随系统深浅外观（修复 build 21 把颜色按当下 trait 快照成固定 RGB、深色外观下变白底的问题）；
-    /// - 不用 `secondarySystemFill`（半透明动态色会随 sheet 切档的材质/变暗/trait 插值重新解析，
-    ///   造成 medium ↔ large 过程中「灰 → 白 → 灰」闪烁）；不透明的固定 RGBA 不受材质插值影响。
-    private static let chipFill = UIColor { traits in
-        switch traits.userInterfaceStyle {
+    /// 当前视图的深浅外观：未落在 window 上时退回屏幕 trait，保证首次布局就能取对。
+    private var resolvedInterfaceStyle: UIUserInterfaceStyle {
+        if traitCollection.userInterfaceStyle != .unspecified {
+            return traitCollection.userInterfaceStyle
+        }
+        return window?.traitCollection.userInterfaceStyle
+            ?? UIScreen.main.traitCollection.userInterfaceStyle
+    }
+
+    /// 词块背景写死到 `layer.backgroundColor`（纯 CGColor，不透明、非动态）：
+    /// - iOS 26 下 sheet 在 medium 档会把 `UILabel.backgroundColor` 的动态色重解析成当前 `.label`
+    ///   （浅色纯黑、深色近白），导致词块与文字同色不可见；直接写 CGColor 不走 UIKit 动态色解析，
+    ///   在 medium ↔ large 拖动插值全程保持同一色值，不反色、不闪烁；
+    /// - 仍按系统深浅外观提供两套色值，符合深浅模式适配。
+    private static func chipFillCGColor(for style: UIUserInterfaceStyle) -> CGColor {
+        switch style {
         case .dark:
-            return UIColor(red: 0.220, green: 0.220, blue: 0.235, alpha: 1)
+            return UIColor(red: 0.220, green: 0.220, blue: 0.235, alpha: 1).cgColor
         default:
-            return UIColor(red: 0.914, green: 0.914, blue: 0.922, alpha: 1)
+            return UIColor(red: 0.914, green: 0.914, blue: 0.922, alpha: 1).cgColor
         }
     }
+
+    /// 选中词块背景同样固定为与 AccentColor 一致的系统蓝 CGColor，避免切档时重解析。
+    private static let selectedFillCGColor = UIColor(red: 0, green: 0.478, blue: 1, alpha: 1).cgColor
 
     private func applyStyle(_ chip: BangChip) {
         guard let label = chipViews[chip.id] else { return }
         let on = picked.contains(chip.id)
         // 文字与选中态恢复原来的系统动态语义色处理
         label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)
-        label.backgroundColor = on
-            ? UIColor.tintColor
-            : (chip.isPunctuation ? .clear : Self.chipFill)
+        label.layer.backgroundColor = on
+            ? Self.selectedFillCGColor
+            : (chip.isPunctuation ? UIColor.clear.cgColor
+               : Self.chipFillCGColor(for: resolvedInterfaceStyle))
+    }
+
+    /// 拖动 / 布局时兜底校准词块背景 CGColor：即使系统材质插值中途改写了 layer，
+    /// 下一次布局也会立即补回，保证 medium ↔ large 全程色值恒定。
+    private func syncChipLayerColorsIfNeeded() {
+        let fill = Self.chipFillCGColor(for: resolvedInterfaceStyle)
+        for chip in chips {
+            guard let label = chipViews[chip.id] else { continue }
+            let target = picked.contains(chip.id)
+                ? Self.selectedFillCGColor
+                : (chip.isPunctuation ? UIColor.clear.cgColor : fill)
+            if label.layer.backgroundColor != target {
+                label.layer.backgroundColor = target
+            }
+        }
+    }
+
+    /// 仅在系统深浅外观真正变化时刷新词块背景 CGColor；sheet 切档不会触发重解析。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            applyPickedStyles()
+        }
     }
 
     // MARK: - 布局（FlowLayout）
@@ -622,6 +661,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             layoutChips(width: width)
         }
         updateEdgeFade()
+        syncChipLayerColorsIfNeeded()
     }
 
     private func layoutChips(width: CGFloat) {

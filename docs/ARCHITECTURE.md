@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 23）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 24）
 
-> 显示名「落纸」，版本 3.1（build 23）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 24）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -103,7 +103,8 @@ MinimalTXTApp
   - v3.1 build 20（HIG Sheets/Detents 原生化）：删除 `HeaderDragFilter` 与其 `animateChanges` 松手硬切，标题栏切档直接使用系统 sheet 自带 drag pan（跟手、速度吸附、原生 spring，不手写动画/不覆写系统 spring）；保留 `ContentVerticalDragBlock` 拦截词块区起手拖动、`isModalInPresentation = true` 禁止下滑关闭、`prefersGrabberVisible = false` 无横条、`largestUndimmedDetentIdentifier = medium` 半屏不变暗全屏变暗；`ChipBoardView.layoutSubviews` 加宽度/底部留白守卫（`layoutChips` 拆分），避免跟手拖拽期间高频布局重排所有词块掉帧。
   - v3.1 build 21：`ChipBoardView.isOnChip(at:)`（还原起手点 + 2pt 容差）成为手势分工唯一判据；`select` pan 不限横向、词块起手任意方向都进划选并冻结 `scrollView.isScrollEnabled`；`ContentVerticalDragBlock` 仅在起手命中词块时启用（不限方向）以压住系统 sheet pan，起手在空白处/标题栏时不启用、系统原生跟手与弹簧完全保留；不覆盖 `scrollView.panGestureRecognizer.delegate`；未选中词块背景从动态 `secondarySystemFill` 改为按 `userInterfaceStyle` 的固定不透明 RGB，选中态用 `UIColor.tintColor.resolvedColor(with:)` 预解析（**已被 build 23 取代**，固定 RGB 在深色外观下误显白底）；`hosting/view/contentView` 全部显式 `.clear`。
   - v3.1 build 22：`RootView.onChange(of: scenePhase)` 在 `.background` 时置空 `bangController` 并调用 `BigBangSheetController.dismissForAppBackground()`（`dismiss(animated: false)`，`guard presentingViewController != nil && !isBeingDismissed`）；进后台含随后被系统关闭/杀进程，`viewWillDisappear` 同步清 shield 与键盘锁，回前台弹窗不残留。
-  - v3.1 build 23：恢复 `applyStyle` 原文字与选中态动态语义色（`.white`/`.secondaryLabel`/`.label` + `UIColor.tintColor`），删掉 `traitCollectionDidChange` 与预解析；未选中背景改用 `UIColor { traits in ... }` 动态 provider，只依赖 `userInterfaceStyle` 返回不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）——既跟随系统深浅外观（不重演 build 21 深色白底），又不随 sheet detent 插值的材质/变暗/trait 重解析而闪烁。
+  - v3.1 build 23：恢复 `applyStyle` 原文字与选中态动态语义色（`.white`/`.secondaryLabel`/`.label` + `UIColor.tintColor`），删掉 `traitCollectionDidChange` 与预解析；未选中背景改用 `UIColor { traits in ... }` 动态 provider（**已被 build 24 取代**：iOS 26 medium 档仍会把 `UILabel.backgroundColor` 动态色重解析成当前 `.label`，出现黑底黑字/白底白字）。
+  - v3.1 build 24：词块背景完全绕开 `UIView.backgroundColor` 动态色，直接写 `label.layer.backgroundColor` 固定不透明 CGColor（未选中浅 `#E9E9EB` / 深 `#38383C`，选中系统蓝 `#007AFF`），`UIView.backgroundColor` 不设置；`traitCollectionDidChange` 仅在 `userInterfaceStyle` 变化时重刷 CGColor，`layoutSubviews` 兜底 `syncChipLayerColorsIfNeeded()`，medium ↔ large 拖动插值全程色值恒定；文字仍用原系统动态语义色。
 ## 8. 自检：容易出错的地方
 
 | 风险点 | 处理 |
