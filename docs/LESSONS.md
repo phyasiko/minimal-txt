@@ -546,6 +546,19 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 真机确认点：弹窗打开时切后台 → 切回 App 切换器看快照已无弹窗；上划关闭软件再重开，启动第一帧不再闪现弹窗；弹窗期间切后台回前台后按钮与键盘锁状态正常。
 - 构建补充（run `51525950165`）：自检 A/B/C 通过后一次 push（`35b5cc5..fbe68af`，含 build 25 系统语义色回归与 build 26 后台关闭时机修复）+ 一次 workflow 触发，构建 1m40s 一次成功；产物 `/workspace/落纸-v3.1-build26-unsigned.ipa` 958,221 字节，SHA256 `7edae742f419435dce375950f06940df763c4b94bfaa23f20413bc5ea41ac0ec`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=26` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
 
+### 61. v3.1 build 27：静止语义色不动，单独治 medium↔large 过渡瞬闪（方案 A）
+- 用户指示：build 26 的纯系统语义色只解决了静止态颜色解析/白块，没处理半屏切全屏那一瞬间的闪烁；闪烁可以单独治，不需要退回 build 21～24 的固定色/强锁深色方案。
+- 根因判断：两因素叠加——① `ChipBoardView.layer.mask = edgeFadeLayer` 强制整个滚动区走离屏合成，detent 插值时半透明 `secondarySystemFill` 在离屏通道重新合成会短暂变亮（14:28 第一张 `#5A5A5C` → 稳定后 `#48484A`）；② iOS 26 sheet 材质在 medium ↔ large 间插值。
+- 按实际代码校正方案 A：mask 挂在 `ChipBoardView.layer` 而非 `scrollView.layer`；切档完全由系统原生 pan 驱动，没有我们的 `animateChanges` / `UISheetPresentationControllerDelegate` 入口。因此以 `ChipBoardView.layoutSubviews` 的 `bounds.height` 变化统一感知拖动与吸附。
+- 修法（只动 `ChipBoardView`）：
+  - 新增 `lastDetentHeight` / `isDetentMaskFrozen` / `maskRestoreWorkItem` 与 `updateDetentMaskFreeze()`，在 `layoutSubviews` 里先于 `updateEdgeFade()` 调用。
+  - 首次布局只记基线、不摘 mask；高度变化 > 0.5pt 且未在冻结态时，包 `CATransaction.setDisableActions(true)` 置 `layer.mask = nil`；每次高度变化 cancel 并重排 0.18s 恢复任务，保证跟手拖动与系统弹簧收敛期间持续无 mask。
+  - 高度停稳 0.18s 后无动画 `updateEdgeFade()` + `layer.mask = edgeFadeLayer` 恢复；滚动词块高度不变，静止态边缘渐隐完全不受影响。
+  - `applyStyle` 仍为 `secondarySystemFill` / `.label` / `.secondaryLabel` / `tintColor`，未写任何 RGB/CGColor、未锁深色、未改手势与后台关闭。
+- 教训：**切档瞬闪与静止态颜色解析是两个独立问题**；先隔离 `layer.mask` 的离屏合成，不动系统语义色，比继续改色值更符合「当作系统弹窗」。若方案 A 仍闪，下一步才考虑过渡期临时不透明背衬（颜色按当前 trait 实时合成，不写死全局 RGB），不回退 build 21～24。
+- 版本：3.1 build 27（两处 `CURRENT_PROJECT_VERSION=27`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：浅色/深色下从 medium 拖到 large 再拖回，词块不再「亮一下」；松手停稳后上下边缘渐隐恢复；词块文字与选中蓝不变；划选与标题栏原生切档手势不变。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

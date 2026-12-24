@@ -456,6 +456,13 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     /// 首次布局 / 重建词块后，把词块对齐到顶部渐隐带之下（首行不被渐隐压住）
     private var pendingTopSnap = true
 
+    /// medium ↔ large 切档期间的系统高度插值：摘掉 `layer.mask` 的离屏合成，避免
+    /// 半透明 `secondarySystemFill` 在过渡帧被重新合成成偏亮色（闪一下）。
+    /// 静止态与滚动词块时高度不变，mask 保持原样，边缘渐隐观感完全不变。
+    private var lastDetentHeight: CGFloat = -1
+    private var isDetentMaskFrozen = false
+    private var maskRestoreWorkItem: DispatchWorkItem?
+
     private var anchorID: Int?
     /// 划选开始前（按下时）的选中集合，作为本次手势的 baseline，回划可恢复。
     private var pickedBeforeDrag: Set<Int>?
@@ -628,7 +635,43 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             lastLayoutBottomInset = bottomInset
             layoutChips(width: width)
         }
+        updateDetentMaskFreeze()
         updateEdgeFade()
+    }
+
+    /// 切档/跟手拖动期间临时摘掉 `layer.mask`（`edgeFadeLayer` 会强制整个滚动区走离屏合成，
+    /// 半透明 `secondarySystemFill` 在离屏通道里重新合成会短暂变亮）；
+    /// 高度停止变化约 0.18s 后恢复 mask。系统原生切档手势、物理感与静止态渐隐都不动。
+    private func updateDetentMaskFreeze() {
+        let height = bounds.height
+        guard height > 1 else { return }
+        if lastDetentHeight < 0 {
+            lastDetentHeight = height
+            return
+        }
+        guard abs(height - lastDetentHeight) > 0.5 else { return }
+        lastDetentHeight = height
+
+        if !isDetentMaskFrozen {
+            isDetentMaskFrozen = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.mask = nil
+            CATransaction.commit()
+        }
+        maskRestoreWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isDetentMaskFrozen else { return }
+            self.isDetentMaskFrozen = false
+            self.maskRestoreWorkItem = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.updateEdgeFade()
+            self.layer.mask = self.edgeFadeLayer
+            CATransaction.commit()
+        }
+        maskRestoreWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
     private func layoutChips(width: CGFloat) {
