@@ -192,6 +192,15 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// App 进入后台 / 即将被关闭时主动收起弹窗：无动画立即 dismiss，
+    /// 同时触发 `viewWillDisappear` 清理 shield 与键盘锁，并在 completion 通知外层置空引用。
+    func dismissForAppBackground() {
+        guard presentingViewController != nil, !isBeingDismissed else { return }
+        dismiss(animated: false) { [weak self] in
+            self?.onDismissed?()
+        }
+    }
+
     // MARK: - 生命周期
 
     override func viewDidAppear(_ animated: Bool) {

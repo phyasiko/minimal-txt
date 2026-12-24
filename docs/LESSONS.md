@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 21)`，显示名 `落纸`。
+当前版本 `3.1 (build 22)`，显示名 `落纸`。
 
 ---
 
@@ -22,7 +22,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
-7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、词块起手任意方向划选（build 21）、按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
+7. **大爆炸弹窗期间**：App 进后台或被关闭时弹窗自动关闭（build 22）；点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、词块起手任意方向划选（build 21）、按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 21`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 22`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -480,6 +480,13 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法：`ChipBoardView.chipBackground(for:)` 按 `userInterfaceStyle` 返回固定不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）；选中态改用 `UIColor.tintColor.resolvedColor(with: traitCollection)` 预解析成非动态色；`traitCollectionDidChange` 仅在 `userInterfaceStyle` 或 `accessibilityContrast` 真正变化时 `applyPickedStyles()`；显式设 `contentView.backgroundColor = .clear`（`hosting`/`ChipBoardView`/`scrollView` 原本已 `.clear`）。
 - 版本：3.1 build 21（两处 `CURRENT_PROJECT_VERSION=21`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：① 词块起手向下/斜向滑动能否稳定划选且不带动面板；② 空白处起手能否滚动词块/切档；③ medium↔large 全过程中词块背景是否无闪变；④ 深浅外观切换时颜色是否随之更新。
+### 56. v3.1 build 22：App 进后台 / 关闭时大爆炸弹窗自动关闭
+- 需求：App 到后台之后或者关闭之后，大爆炸弹窗自动关闭（回前台不要残留）。
+- 接线：`RootView` 已监听 `@Environment(\.scenePhase)` 并持有 `@State bangController`。在 `.background` 分支先置 `bangController = nil`（让右下角按钮立即恢复，且避免 dismiss completion 回调误清新的控制器），再调 `controller.dismissForAppBackground()`。
+- 控制器新增 `dismissForAppBackground()`：`guard presentingViewController != nil, !isBeingDismissed else { return }`，然后 `dismiss(animated: false) { [weak self] in self?.onDismissed?() }`。无动画避免后台动画事务异常；`viewWillDisappear` 幂等清 shield 与 `onKeyboardLock(false)`；主动 dismiss 不走 `presentationControllerDidDismiss`，因此 `onDismissed` 只调一次。
+- 覆盖范围：进后台（含锁屏）、从后台被系统杀掉、上划关闭 App（都会经过 `.background`）；若进程被直接终止，弹窗随进程消失，重启后 `@State` 重新初始化也不会残留。
+- 版本：3.1 build 22（两处 `CURRENT_PROJECT_VERSION=22`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：弹窗打开时切后台 / 锁屏 / 上划关闭 App，再回前台确认弹窗已关、键盘锁已释放、右下角按钮恢复显示。
 
 ## 六、新的提问给轮转后的自己
 

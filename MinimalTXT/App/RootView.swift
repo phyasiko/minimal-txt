@@ -79,6 +79,11 @@ struct RootView: View {
                 store.commitComposition()
             case .background:
                 store.flush()
+                // App 进后台（含随后被系统关闭/杀掉）时自动关闭大爆炸弹窗，回前台不再残留
+                if let controller = bangController {
+                    bangController = nil
+                    controller.dismissForAppBackground()
+                }
             @unknown default:
                 break
             }
