@@ -558,11 +558,13 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：**切档瞬闪与静止态颜色解析是两个独立问题**；先隔离 `layer.mask` 的离屏合成，不动系统语义色，比继续改色值更符合「当作系统弹窗」。若方案 A 仍闪，下一步才考虑过渡期临时不透明背衬（颜色按当前 trait 实时合成，不写死全局 RGB），不回退 build 21～24。
 - 版本：3.1 build 27（两处 `CURRENT_PROJECT_VERSION=27`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：浅色/深色下从 medium 拖到 large 再拖回，词块不再「亮一下」；松手停稳后上下边缘渐隐恢复；词块文字与选中蓝不变；划选与标题栏原生切档手势不变。
+- 构建补充：随 build 28 一并推送构建（run `51534183724`，产物校验见第 62 条）；真机重点看切档瞬闪是否消失，若仍闪则按本条后备方案 B（过渡期按当前 trait 实时合成临时不透明背衬）处理，不回退 build 21～24。
 
 ### 62. v3.1 build 28：首页占位文案去掉「粘贴进来，或者」
 - 用户指示：「去掉首页的粘贴进来，直接写那几个文字。然后就可以编译了。」
 - 改动：`RootView.swift` 空态占位 `Text("粘贴进来，或者直接开始写")` → `Text("直接开始写")`，同步上方注释；仅改占位文案，未动剪贴板收录 `captureClipboardIfNeeded()`、`NoteStore` 或大爆炸弹窗。
 - 版本：3.1 build 28（两处 `CURRENT_PROJECT_VERSION=28`）。
+- 构建补充（run `51534183724`）：自检 A/B/C 通过后一次 push（`fbe68af..2942b33`，含 build 26 文档提交、build 27 切档 mask 冻结与 build 28 占位文案）+ 一次 workflow 触发，构建 1m0s 一次成功（Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build28-unsigned.ipa` 958,937 字节，SHA256 `c2c852f701fbecb6744db0e42d45460bf4ba538b512e92a036a89b256227d052`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=28` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
 
 ## 六、新的提问给轮转后的自己
 
