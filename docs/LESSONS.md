@@ -488,7 +488,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 需求：App 到后台之后或者关闭之后，大爆炸弹窗自动关闭（回前台不要残留）。
 - 接线：`RootView` 已监听 `@Environment(\.scenePhase)` 并持有 `@State bangController`。在 `.background` 分支先置 `bangController = nil`（让右下角按钮立即恢复，且避免 dismiss completion 回调误清新的控制器），再调 `controller.dismissForAppBackground()`。
 - 控制器新增 `dismissForAppBackground()`：`guard presentingViewController != nil, !isBeingDismissed else { return }`，然后 `dismiss(animated: false) { [weak self] in self?.onDismissed?() }`。无动画避免后台动画事务异常；`viewWillDisappear` 幂等清 shield 与 `onKeyboardLock(false)`；主动 dismiss 不走 `presentationControllerDidDismiss`，因此 `onDismissed` 只调一次。
-- 覆盖范围：进后台（含锁屏）、从后台被系统杀掉、上划关闭 App（都会经过 `.background`）；若进程被直接终止，弹窗随进程消失，重启后 `@State` 重新初始化也不会残留。
+- 覆盖范围：进后台（含锁屏）、从后台被系统杀掉、上划关闭 App（都会经过 `.background`）；若进程被直接终止，弹窗随进程消失，重启后 `@State` 重新初始化也不会残留。 **后续修正（build 26）**：SwiftUI `scenePhase == .background` 的通知晚于系统拍 App 切换器快照，dismiss 被推迟到回前台才生效，重开 App 时弹窗闪一下；已把主关闭入口移到 `AppDelegate.applicationDidEnterBackground(_:)`，见第 60 条。
 - 版本：3.1 build 22（两处 `CURRENT_PROJECT_VERSION=22`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：弹窗打开时切后台 / 锁屏 / 上划关闭 App，再回前台确认弹窗已关、键盘锁已释放、右下角按钮恢复显示。
 - 构建补充（run `51520753883`）：用户说「编译」后一次 push（`b40bcd5..7a95bfb`，含 build 21/22 与准则文档）+ 一次 workflow 触发，构建 1m36s 一次成功，无编译错误。
@@ -533,6 +533,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：**「背景色必须恒定」与「全用系统自带」冲突时，以系统自带为准**（Apple HIG 的系统语义色本就会随材质/层级解析，这是系统弹窗的正常行为，不要为了像素恒定去覆写系统）。以后涉及大爆炸弹窗配色，直接查 build 19 的实现，不要再从 RGB / CGColor / 自绘重新发明。
 - 版本：3.1 build 25（两处 `CURRENT_PROJECT_VERSION=25`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：弹窗观感与 build 19 一致；深浅外观下词块文字可读；切档时颜色变化属系统材质行为，不再视作需修复的 bug；手势与后台关闭未回退。
+
+### 60. v3.1 build 26：后台关弹窗改到 `applicationDidEnterBackground`，消除重开闪现
+- 用户反馈（build 25）：「回到后台和关闭软件之后弹窗会自动关闭，但看起来是重新打开软件的那一瞬间才关，会有一个闪烁。」
+- 根因：build 22 把关闭入口挂在 SwiftUI `.onChange(of: scenePhase)` 的 `.background` 分支，且 `dismissForAppBackground()` 把 `onDismissed` 放在 dismiss 的 completion 里。Apple 官方在 `applicationDidEnterBackground(_:)` 返回**之后**才拍 App 切换器快照，而 SwiftUI `scenePhase` 的通知晚于该时机；后台 UI 事务被冻结，dismiss 与其 completion 都被拖到回前台才执行，于是切换器快照里仍带着弹窗、重开瞬间闪一下才消失。
+- 修法（按官方生命周期，最小改动）：
+  - `AppDelegate.applicationDidEnterBackground(_:)` 同步调用 `BigBangSheetController.dismissActiveForBackground()`：沿 key window 的 `presentedViewController` 链找到 `BigBangSheetController` 并关闭，赶在拍切换器快照前完成 UI 清理。
+  - `dismissForAppBackground()` 改为**先同步触发 `onDismissed?()` 并置 nil**（让 `RootView.@State bangController` 立即清空、按钮不延迟出现），再 `dismiss(animated: false)`；`viewWillDisappear` 仍幂等清 shield 与键盘锁。
+  - `RootView` 的 `scenePhase == .background` 保留 `store.flush()` 与幂等兜底，正常路径下已无引用不会重复触发。
+- 教训：**需要在进后台时消失的界面，清理入口必须在 `applicationDidEnterBackground(_:)` / `sceneDidEnterBackground(_:)` 返回前执行**，不能只依赖 SwiftUI `scenePhase`；且不要在后台 dismiss 的 completion 里清 SwiftUI 状态，后台 completion 可能延迟到回前台。
+- 版本：3.1 build 26（两处 `CURRENT_PROJECT_VERSION=26`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：弹窗打开时切后台 → 切回 App 切换器看快照已无弹窗；上划关闭软件再重开，启动第一帧不再闪现弹窗；弹窗期间切后台回前台后按钮与键盘锁状态正常。
 
 ## 六、新的提问给轮转后的自己
 

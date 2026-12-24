@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 25）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 26）
 
-> 显示名「落纸」，版本 3.1（build 25）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 26）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -105,6 +105,7 @@ MinimalTXTApp
   - v3.1 build 22：`RootView.onChange(of: scenePhase)` 在 `.background` 时置空 `bangController` 并调用 `BigBangSheetController.dismissForAppBackground()`（`dismiss(animated: false)`，`guard presentingViewController != nil && !isBeingDismissed`）；进后台含随后被系统关闭/杀进程，`viewWillDisappear` 同步清 shield 与键盘锁，回前台弹窗不残留。
   - v3.1 build 23：恢复 `applyStyle` 原文字与选中态动态语义色（`.white`/`.secondaryLabel`/`.label` + `UIColor.tintColor`），删掉 `traitCollectionDidChange` 与预解析；未选中背景改用 `UIColor { traits in ... }` 动态 provider（**已被 build 24 取代**：iOS 26 medium 档仍会把 `UILabel.backgroundColor` 动态色重解析成当前 `.label`，出现黑底黑字/白底白字）。
   - v3.1 build 24：尝试把固定不透明 CGColor 直接写入 `label.layer.backgroundColor` 绕开动态色解析（真机 medium 档仍被系统覆盖成 `.label`，证明该路不通）。
+  - v3.1 build 26：后台关弹窗时机从 SwiftUI `scenePhase == .background` 移到 `AppDelegate.applicationDidEnterBackground(_:)`（Apple 官方在返回后才拍切换器快照；SwiftUI scenePhase 通知更晚，dismiss 被拖到回前台才生效、重开时闪现）；新增 `BigBangSheetController.dismissActiveForBackground()` 沿呈现链查找并同步 dismiss，`dismissForAppBackground()` 改为先同步触发 `onDismissed` 清 `@State` 再无动画 dismiss，`scenePhase` 分支保留幂等兜底与 `store.flush()`。
   - v3.1 build 25：用户明确「都用系统自带的，就当作是一个系统的弹窗」。撤销 build 21～24 的全部自定义颜色与自绘方案，恢复 build 19 的 `UILabel` + 纯系统语义色（未选中 `secondarySystemFill`、文字 `.label` / `.secondaryLabel`、选中 `UIColor.tintColor` + `.white`），深浅外观/材质/切档插值全部由系统管理；手势仲裁（build 21）、原生 sheet 切档（build 20）、后台关弹窗（build 22）保持不变。
 ## 8. 自检：容易出错的地方
 

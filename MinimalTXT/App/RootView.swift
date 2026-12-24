@@ -79,7 +79,8 @@ struct RootView: View {
                 store.commitComposition()
             case .background:
                 store.flush()
-                // App 进后台（含随后被系统关闭/杀掉）时自动关闭大爆炸弹窗，回前台不再残留
+                // 主关闭入口在 AppDelegate.applicationDidEnterBackground(_:)（早于系统拍切换器快照）；
+                // 这里只做幂等兜底，正常路径下 bangController 已由同步 onDismissed 清空。
                 if let controller = bangController {
                     bangController = nil
                     controller.dismissForAppBackground()
