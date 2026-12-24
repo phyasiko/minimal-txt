@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct RootView: View {
-    /// 占位文案的额外上边距：让「粘贴进来…」落在状态栏下方，与正文首行齐平。
+    /// 占位文案的额外上边距：让「直接开始写」落在状态栏下方，与正文首行齐平。
     private let safeTopPadding: CGFloat = 54
 
     // 品牌名统一在 Brand.displayName，改一处即可。
@@ -37,7 +37,7 @@ struct RootView: View {
             .ignoresSafeArea(.container, edges: [.top, .bottom])
 
             if store.text.isEmpty {
-                Text("粘贴进来，或者直接开始写")
+                Text("直接开始写")
                     .font(.system(size: EditorStyle.fontSize))
                     .foregroundStyle(Color(.tertiaryLabel))
                     .padding(.leading, EditorStyle.insetLeft)

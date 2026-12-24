@@ -559,6 +559,11 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 版本：3.1 build 27（两处 `CURRENT_PROJECT_VERSION=27`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：浅色/深色下从 medium 拖到 large 再拖回，词块不再「亮一下」；松手停稳后上下边缘渐隐恢复；词块文字与选中蓝不变；划选与标题栏原生切档手势不变。
 
+### 62. v3.1 build 28：首页占位文案去掉「粘贴进来，或者」
+- 用户指示：「去掉首页的粘贴进来，直接写那几个文字。然后就可以编译了。」
+- 改动：`RootView.swift` 空态占位 `Text("粘贴进来，或者直接开始写")` → `Text("直接开始写")`，同步上方注释；仅改占位文案，未动剪贴板收录 `captureClipboardIfNeeded()`、`NoteStore` 或大爆炸弹窗。
+- 版本：3.1 build 28（两处 `CURRENT_PROJECT_VERSION=28`）。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。
