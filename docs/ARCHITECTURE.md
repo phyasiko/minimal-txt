@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 31）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 32）
 
-> 显示名「落纸」，版本 3.1（build 31）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 32）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -8,12 +8,11 @@
 MinimalTXTApp
  ├─ AppDelegate ── ImportInbox ─────┐（文件 App / 分享 → URL）
  └─ RootView ───────────────────────┤
-     ├─（无自建遮罩）状态栏边缘走系统 UIScrollEdgeEffect(.soft)
      ├─ 当前页 EditorView (UIViewRepresentable)
      │    └─ Coordinator : UITextViewDelegate（正文同步 + 键盘锁）
-     ├─ BigBangSheet ── FlowLayout / BigBang / JiebaTokenizer
+     ├─ BigBangSheet ── BigBang / JiebaTokenizer
      ├─ ToastView
-     └─ NoteStore（@Published text / toast / scrollTopToken / scrollBottomToken）
+     └─ NoteStore（@Published text / toast / scrollTopToken）
           ├─ clipboard.txt（当前页）
           ├─ 历史-YYYYMMDD-HHmmss.txt（App 文件夹里的历史 TXT，最多 10 条）
           ├─ UserDefaults（lastChangeCount）
@@ -61,7 +60,7 @@ MinimalTXTApp
 
 - 有两套官方入口，共用 `buildMenu(selected:)`：系统原生长按走 `UITextViewDelegate.editMenuForTextIn`（保留选字与拖拽手柄），空白区域长按由 `UILongPressGestureRecognizer` 补位、`UIEditMenuInteraction.presentEditMenu(with:)` 唤出同一菜单。
 - 编辑菜单保持系统默认（不再覆写 `editMenuForTextIn`，也没有「更多」分组）；原先键盘上方的三枚胶囊（复制全文 / 大爆炸 / 保存文件）已在 v3.1 build 15 移除，入口改为右下角圆形悬浮「大爆炸」按钮。
-- 基础编辑通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）；有意忽略 `suggestedActions`，彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。「拷贝 / 剪切」执行后调用 `syncPasteboardChangeCount()`，避免下次进前台误收录。
+- 基础编辑通过 `UIApplication.shared.sendAction` 派发 `UIResponderStandardEditActions` 标准选择器（`copy:` / `cut:` / `paste:` / `selectAll:`）；有意忽略 `suggestedActions`，彻底去掉简⇄繁、自动填充、查询、翻译、搜索网页、学习、共享。自建 `copyToPasteboard` 写剪贴板后同步 `lastChangeCount`，避免下次进前台自收录。
 
 > 不用 `UIAction.Identifier.copy` 等常量：Apple 公开的 `UIAction.Identifier` 只有 `paste*` / `newFromPasteboard` 系列，直接引用会在编译期报错。
 
@@ -110,7 +109,8 @@ MinimalTXTApp
   - v3.1 build 29：真机 103 帧录屏逐帧采样证实方案 A 不足（词块半屏 `(54,54,54)` → 过渡亮到 `(88~92)`、峰值 `(116,116,116)` → 全屏 `(49,48,50)`，sheet 背景仅 `(28,28,28)`→`(26,25,27)`）。在方案 A 基础上叠加方案 B：`ChipBoardView` 新增 `chipBackdrops`（每个词块一个独立 `UIView`，静止态隐藏），`opaqueChipFill(for:)` 用当前 trait 实时把系统语义色 `secondarySystemFill` 合成到不透明的 `tertiarySystemBackground` 上得到等效不透明 CGColor（不写死全局 RGB）；切档高度插值期间启用背衬并把 `label.backgroundColor` 置 clear，停稳 0.18s 后一并恢复背衬隐藏、系统语义色与 `edgeFadeLayer`。独立 `UIView` 避开 build 24 中 `UILabel` 背景被系统覆盖的坑。
   - v3.1 build 28：`RootView` 空态占位文案由「粘贴进来，或者直接开始写」精简为「直接开始写」，去掉粘贴引导；注释同步，正文入口与剪贴板收录逻辑未动。
   - v3.1 build 27：针对 medium ↔ large 过渡瞬闪做最小隔离，不动静止态语义色与系统原生切档：`ChipBoardView` 新增 `updateDetentMaskFreeze()`，`layoutSubviews` 检测到 `bounds.height` 变化时临时 `layer.mask = nil`（避开 `edgeFadeLayer` 强制离屏合成导致半透明 `secondarySystemFill` 瞬亮），每次高度变化重置 0.18s 恢复任务，高度稳定后包 `CATransaction.setDisableActions(true)` 调 `updateEdgeFade()` 并恢复 `layer.mask = edgeFadeLayer`；首次布局记基线不触发，滚动词块高度不变不触发。
-  - v3.1 build 26：后台关弹窗时机从 SwiftUI `scenePhase == .background` 移到 `AppDelegate.applicationDidEnterBackground(_:)`（Apple 官方在返回后才拍切换器快照；SwiftUI scenePhase 通知更晚，dismiss 被拖到回前台才生效、重开时闪现）；新增 `BigBangSheetController.dismissActiveForBackground()` 沿呈现链查找并同步 dismiss，`dismissForAppBackground()` 改为先同步触发 `onDismissed` 清 `@State` 再无动画 dismiss，`scenePhase` 分支保留幂等兜底与 `store.flush()`。
+  - v3.1 build 26：后台关弹窗时机从 SwiftUI `scenePhase == .background` 移到 `AppDelegate.applicationDidEnterBackground(_:)`（Apple 官方在返回后才拍切换器快照；SwiftUI scenePhase 通知更晚，dismiss 被拖到回前台才生效、重开时闪现）；新增 `BigBangSheetController.dismissActiveForBackground()` 沿呈现链查找并同步 dismiss，`dismissForAppBackground()` 改为先同步触发 `onDismissed` 清 `@State` 再无动画 dismiss。
+  - v3.1 build 32：pstack 审视后全量优化——后台 `store.flush()` 并入 `AppDelegate.applicationDidEnterBackground(_:)`（由 `RootView.onAppear` 注册 `AppDelegate.activeStore`，`scenePhase` 去掉 `.background` 分支）；过渡期背衬加固：`clearChipLabelBackgrounds()` 同时清空 `UILabel.backgroundColor` 与 `layer.backgroundColor`，切档每帧复写，保证背衬不被系统反盖；删七处死代码（`BangAction`、`FlowLayout.swift`、`EditorView.onBigBang`、`NoteStore.insertInline` / `syncPasteboardChangeCount` / `scrollBottomToken`、`ChipBoardView.bottomInset`）；`ToastView` 圆点由写死 `Color.green` 改系统语义色 `Color(.systemGreen)`；手势仲裁、静止态语义色与原生 sheet 未动。
   - v3.1 build 25：用户明确「都用系统自带的，就当作是一个系统的弹窗」。撤销 build 21～24 的全部自定义颜色与自绘方案，恢复 build 19 的 `UILabel` + 纯系统语义色（未选中 `secondarySystemFill`、文字 `.label` / `.secondaryLabel`、选中 `UIColor.tintColor` + `.white`），深浅外观/材质/切档插值全部由系统管理；手势仲裁（build 21）、原生 sheet 切档（build 20）、后台关弹窗（build 22）保持不变。
 ## 8. 自检：容易出错的地方
 
@@ -118,7 +118,7 @@ MinimalTXTApp
 |---|---|
 | 复制回剪贴板 → 又被自己收录 | `copyToPasteboard` 与菜单「拷贝 / 剪切」后均同步 `changeCount` |
 | 来回切前后台重复替换 | `changeCount` 去重 + `raw == text` 判等 |
-| 输入法组合态切后台丢字 | `.inactive` 先 `resignFirstResponder`，再在 `.background` 落盘 |
+| 输入法组合态切后台丢字 | `.inactive` 先 `resignFirstResponder`；`AppDelegate.applicationDidEnterBackground(_:)` 同步 `store.flush()`，早于系统拍切换器快照 |
 | 写一半崩溃损坏文件 | `options: .atomic` |
 | 系统智能标点改坏代码 | 关掉 smart quotes / dashes / insert-delete、关闭自动更正与拼写 |
 | 已选文字位置越界 | `updateUIView` 重置 text 时夹紧 selection |

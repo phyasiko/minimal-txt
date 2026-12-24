@@ -5,8 +5,9 @@ struct ToastView: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // 系统语义色（深浅外观与对比度自适应），不用写死的 SwiftUI `.green`
             Circle()
-                .fill(Color.green)
+                .fill(Color(.systemGreen))
                 .frame(width: 6, height: 6)
             Text(message)
                 .font(.system(size: 14, weight: .medium))

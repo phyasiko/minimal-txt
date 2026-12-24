@@ -29,10 +29,7 @@ struct RootView: View {
             Color(.systemBackground)
                 .ignoresSafeArea()
 
-            EditorView(
-                store: store,
-                onBigBang: { selection in openBigBang(selection) }
-            )
+            EditorView(store: store)
             // 铺满整屏（状态栏/底部横条之下），靠 SoftEdgeTextView 的渐隐蒙版柔和收边
             .ignoresSafeArea(.container, edges: [.top, .bottom])
 
@@ -75,14 +72,8 @@ struct RootView: View {
                 store.consumePendingImport()
             case .inactive:
                 store.commitComposition()
-            case .background:
-                store.flush()
-                // 主关闭入口在 AppDelegate.applicationDidEnterBackground(_:)（早于系统拍切换器快照）；
-                // 这里只做幂等兜底，正常路径下 bangController 已由同步 onDismissed 清空。
-                if let controller = bangController {
-                    bangController = nil
-                    controller.dismissForAppBackground()
-                }
+            // 后台清理（弹窗 dismiss + store.flush）统一在 AppDelegate.applicationDidEnterBackground(_:)，
+            // 赶在系统拍 App 切换器快照之前同步完成；scenePhase 只管前台收录与失焦提交组合态。
             @unknown default:
                 break
             }
@@ -91,6 +82,7 @@ struct RootView: View {
             store.consumePendingImport()
         }
         .onAppear {
+            AppDelegate.activeStore = store
             store.captureClipboardIfNeeded()
         }
         .modifier(KeyboardVisibilityObserver(visible: $keyboardVisible))
@@ -105,7 +97,7 @@ struct RootView: View {
             if keyboardShown {
                 store.textView?.resignFirstResponder()
             } else {
-                openBigBang("")
+                openBigBang()
             }
         } label: {
             ZStack {
@@ -129,9 +121,7 @@ struct RootView: View {
     // MARK: - 大爆炸
 
     /// 大爆炸永远炸「当前页全文」（用户要求：不承接选中的一段）。
-    /// 参数保留但忽略，只为兼容菜单调用的签名。
-    private func openBigBang(_ selection: String) {
-        _ = selection
+    private func openBigBang() {
         guard bangController == nil else { return }
         // 打开前取消选区并收起键盘：页面干净（不留蓝色高亮），键盘也不会盖住面板
         if let tv = store.textView {

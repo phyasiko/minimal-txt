@@ -20,8 +20,6 @@ final class NoteStore: ObservableObject {
     @Published var toast: Toast?
     /// 整页替换后滚回顶部
     @Published var scrollTopToken: Int = 0
-    /// 主动插入选词后滚到底部
-    @Published var scrollBottomToken: Int = 0
 
     weak var textView: UITextView?
 
@@ -86,7 +84,7 @@ final class NoteStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    /// 切后台、失焦前调用：立即写，不防抖。
+    /// 进后台时由 `AppDelegate.applicationDidEnterBackground(_:)` 同步调用：立即写，不防抖。
     func flush() {
         pendingSave?.cancel()
         pendingSave = nil
@@ -227,25 +225,6 @@ final class NoteStore: ObservableObject {
         pasteboard.string = string
         lastChangeCount = pasteboard.changeCount
         showToast("已复制 \(string.count) 个字")
-    }
-
-    /// 系统「拷贝 / 剪切」菜单写剪贴板后调用，同样避免下次进前台误收录。
-    func syncPasteboardChangeCount() {
-        lastChangeCount = UIPasteboard.general.changeCount
-    }
-
-    /// 大爆炸选词 → 插入到当前页末尾（用户主动编辑，不走剪贴板收录）。
-    func insertInline(_ string: String) {
-        let piece = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !piece.isEmpty else { return }
-        if text.isEmpty {
-            text = piece
-        } else if text.hasSuffix("\n") {
-            text += piece
-        } else {
-            text += "\n" + piece
-        }
-        scrollBottomToken += 1
     }
 
     func showToast(_ message: String) {

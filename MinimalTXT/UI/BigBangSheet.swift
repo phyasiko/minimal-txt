@@ -452,14 +452,12 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     private var chips: [BangChip] = []
     private var picked: Set<Int> = []
-    private var bottomInset: CGFloat = 0
 
     private var chipViews: [Int: UILabel] = [:]
     /// 仅切档过渡期显示的不透明背衬：静止态隐藏，词块仍完全由系统语义色绘制
     private var chipBackdrops: [Int: UIView] = [:]
     private var chipFrames: [Int: CGRect] = [:]
     private var layoutWidth: CGFloat = 0
-    private var lastLayoutBottomInset: CGFloat = -1
 
     /// 首次布局 / 重建词块后，把词块对齐到顶部渐隐带之下（首行不被渐隐压住）
     private var pendingTopSnap = true
@@ -568,20 +566,15 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - 数据
 
-    func configure(chips: [BangChip], picked: Set<Int>, bottomInset: CGFloat) {
+    func configure(chips: [BangChip], picked: Set<Int>) {
         let chipsChanged = chips.map(\.id) != self.chips.map(\.id)
-        let insetChanged = abs(bottomInset - self.bottomInset) > 0.5
         self.chips = chips
         self.picked = picked
-        self.bottomInset = bottomInset
 
         if chipsChanged {
             rebuildChipViews()
         }
         applyPickedStyles()
-        if insetChanged {
-            setNeedsLayout()
-        }
     }
 
     private func rebuildChipViews() {
@@ -662,6 +655,17 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         ).cgColor
     }
 
+    /// 过渡期彻底清空 `UILabel` 自身背景（含 `layer.backgroundColor`），把背景完全交给下方独立背衬。
+    /// build 24 实测 medium 档系统会同时改写 `UILabel.backgroundColor` 与其 layer，
+    /// 只清前者不足以保证背衬不被不透明 label 盖住。
+    private func clearChipLabelBackgrounds() {
+        for chip in chips {
+            guard let label = chipViews[chip.id] else { continue }
+            label.backgroundColor = .clear
+            label.layer.backgroundColor = UIColor.clear.cgColor
+        }
+    }
+
     /// 仅在切档过渡期启用不透明背衬；停用即恢复纯系统语义色，静止观感不变。
     private func setDetentBackdrops(_ enabled: Bool) {
         let traits = traitCollection.userInterfaceStyle != .unspecified
@@ -671,6 +675,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         let selected = enabled ? UIColor.tintColor.resolvedColor(with: traits).cgColor : nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if enabled { clearChipLabelBackgrounds() }
         for chip in chips {
             guard let label = chipViews[chip.id], let backdrop = chipBackdrops[chip.id] else { continue }
             let on = picked.contains(chip.id)
@@ -679,7 +684,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
                 backdrop.layer.backgroundColor = on
                     ? selected
                     : (chip.isPunctuation ? UIColor.clear.cgColor : fill)
-                label.backgroundColor = .clear
             } else {
                 backdrop.isHidden = true
                 backdrop.layer.backgroundColor = nil
@@ -689,16 +693,15 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         CATransaction.commit()
     }
 
-    // MARK: - 布局（FlowLayout）
+    // MARK: - 布局（词块流式排布）
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let width = bounds.width
         guard width > 1 else { return }
-        // 跟手拖拽期间系统会高频触发布局；宽度与底部留白未变时跳过整屏词块重排，只刷渐隐蒙版，避免掉帧
-        if abs(width - layoutWidth) > 0.5 || abs(bottomInset - lastLayoutBottomInset) > 0.5 {
+        // 跟手拖拽期间系统会高频触发布局；宽度未变时跳过整屏词块重排，只刷渐隐蒙版，避免掉帧
+        if abs(width - layoutWidth) > 0.5 {
             layoutWidth = width
-            lastLayoutBottomInset = bottomInset
             layoutChips(width: width)
         }
         updateDetentMaskFreeze()
@@ -725,6 +728,12 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             layer.mask = nil
             CATransaction.commit()
             setDetentBackdrops(true)
+        } else {
+            // 切档每一帧都重新压住 label 背景，防止系统材质插值在过渡中途再次改写它
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            clearChipLabelBackgrounds()
+            CATransaction.commit()
         }
         maskRestoreWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -771,7 +780,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         if rowHeight > 0 {
             y += rowHeight
         }
-        let contentHeight = max(y + bottomInset + 20, 0)
+        let contentHeight = max(y + 20, 0)
         contentView.frame = CGRect(x: 0, y: 0, width: width, height: contentHeight)
         let target = CGSize(width: width, height: contentHeight)
         if scrollView.contentSize != target {
@@ -974,6 +983,6 @@ struct ChipBoardViewRepresentable: UIViewRepresentable {
     func updateUIView(_ view: ChipBoardView, context: Context) {
         view.onSetPicked = onSetPicked
         view.onScroll = onScroll
-        view.configure(chips: chips, picked: picked, bottomInset: 0)
+        view.configure(chips: chips, picked: picked)
     }
 }

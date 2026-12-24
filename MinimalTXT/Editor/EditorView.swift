@@ -98,7 +98,6 @@ final class SoftEdgeTextView: UITextView {
 
 struct EditorView: UIViewRepresentable {
     @ObservedObject var store: NoteStore
-    let onBigBang: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -151,17 +150,11 @@ struct EditorView: UIViewRepresentable {
             context.coordinator.lastScrollTopToken = store.scrollTopToken
             textView.setContentOffset(CGPoint(x: 0, y: -textView.adjustedContentInset.top), animated: false)
         }
-        if context.coordinator.lastScrollBottomToken != store.scrollBottomToken {
-            context.coordinator.lastScrollBottomToken = store.scrollBottomToken
-            let end = (textView.text as NSString).length
-            textView.scrollRangeToVisible(NSRange(location: end, length: 0))
-        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: EditorView
         var lastScrollTopToken = 0
-        var lastScrollBottomToken = 0
         /// 上一次与 textView 对齐的文本；自己输入时不回灌，避免打断中文输入法组合态
         private var lastSyncedText: String = ""
         /// 上一次应用的键盘锁状态：弹窗打开期间锁住正文（不可编辑/不可选），关闭后恢复

@@ -315,7 +315,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | B11 | **SwiftUI struct 里不能 `[weak self]`** | `View` 是 struct，`weak` 只能用于 class / 类约束协议；回调改成捕获类成员（如 `store`）或不用 weak，别对着 `self` 写 `[weak self]` | `RootView` 的 `controller.onCopyDone = { [weak self] ... }` → `'weak' may only be applied to class and class-bound protocol types, not 'RootView'` |
 | B12 | **不要覆盖 `UIScrollView.panGestureRecognizer.delegate`，也不要对系统 sheet 的 pan 造 failure requirement** | UIScrollView 在系统 sheet 里的 pan delegate 由 UIKit 管理；改成自己的对象 + `shouldBeRequiredToFailBy` 返回 true 会与 sheet 的 pan 形成冲突 → 运行时闪退（v2.8 用户点大爆炸即闪退）。纵向滚不动要查自己的 contentSize，不要动系统手势 | v2.8 崩溃，v2.9 回退 |
 | B13 | **`UIScrollView` 用 `contentLayoutGuide` 约束子视图时，内容高度必须由 Auto Layout 能算出** | 子视图若是手动 frame（label 没有约束），contentView 高度被算成 0 → `contentSize` 被重置成 0 → 滚不动。要么全约束，要么全手动：给 scrollView 只约束四边，`contentView.frame` 与 `contentSize` 在 `layoutSubviews` 里设 | 大爆炸词块区 v2.7「上下滑不动」的根因 |
-| B14 | **不要在 iOS 26 sheet 里自定义颜色对抗系统材质解析** | 词块/标签一律用系统语义色（`secondarySystemFill` / `.label` / `.secondaryLabel` / `tintColor`）+ `UILabel`：固定 RGB、动态 provider、固定 CGColor、自绘 UIView 均无法保证 medium 档不反色，且越改越偏离系统弹窗观感；按第 59 条以「当作一个系统弹窗」为准 | 第 55 / 57 / 58 / 59 条，build 21～24 连续翻车 |
+| B14 | **不要在 iOS 26 sheet 里自定义颜色对抗系统材质解析** | 词块/标签一律用系统语义色（`secondarySystemFill` / `.label` / `.secondaryLabel` / `tintColor`）+ `UILabel`：固定 RGB、动态 provider、固定 CGColor、自绘 UIView 均无法保证 medium 档不反色，且越改越偏离系统弹窗观感；按第 59 条以「当作一个系统弹窗」为准 | 第 55 / 57 / 58 / 59 条，build 21～24 连续翻车；build 29/32 仅过渡期用独立不透明背衬并清空 `UILabel` 两层背景，静止态仍纯系统语义色 |
 
 ### C. 逻辑层必查（不是编译错，但会被用户打回）
 
@@ -602,6 +602,17 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：空态引导遵循「打开就是一张纸」的产品设定，宁可用极简矢量意象也不放任何文字；图形仍用系统语义色，符合最高准则「参考苹果官方及苹果官方推荐」。
 - 版本：3.1 build 31（两处 `CURRENT_PROJECT_VERSION=31`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：首页空态只有落笔矢量图形、无任何文字；输入任意字符后图形立即消失；深浅外观下图形颜色跟随系统；删除全部文字后图形重新出现。
+
+### 66. v3.1 build 32：按 pstack 审视做全量优化（后台落盘、背衬前提加固、死代码、语义色）
+- pstack `poteto-mode` 只读审视列出 5 项，本轮处理其中 4 项（手势仲裁已验证，保持不动）：
+  1. **后台落盘时机（高风险，修根因）**：build 26 把弹窗 dismiss 移到 `AppDelegate.applicationDidEnterBackground(_:)`，但 `RootView.scenePhase == .background` 的 `store.flush()` 仍晚于系统拍 App 切换器快照，防抖 0.4s 内最后输入有丢失风险。修法：`AppDelegate` 增 `static weak var activeStore: NoteStore?`（`RootView.onAppear` 注册），`applicationDidEnterBackground(_:)` 中 `dismissActiveForBackground()` 后同步 `activeStore?.flush()`；`RootView.scenePhase` 删 `.background` 分支，后台清理全归一个入口。与 build 26 属同一模式（SwiftUI `scenePhase` 晚于 UIKit 后台回调），按 `principle-fix-root-causes` 一次修净。
+  2. **切档背衬前提加固（`principle-attack-the-premise`）**：build 29 假设系统只改写 `UILabel.backgroundColor`，但 build 24 已实测 `layer.backgroundColor` 也会被 medium 档覆盖。修法：新增 `clearChipLabelBackgrounds()` 同时清 `label.backgroundColor = .clear` 与 `label.layer.backgroundColor = UIColor.clear.cgColor`，并在 `updateDetentMaskFreeze()` 切档每帧复写，保证独立 `UIView` 背衬不被不透明 label 反盖。**前提仍待真机逐帧验证**——这是可编译版本，不把静态检查当真机证明（`principle-prove-it-works`）。
+  3. **删七处死代码**：`BangAction`、`FlowLayout.swift`、`EditorView.onBigBang`、`NoteStore.insertInline` / `syncPasteboardChangeCount` / `scrollBottomToken`、`ChipBoardView.bottomInset`（连带 `insetChanged` / `lastLayoutBottomInset`）；`docs/ARCHITECTURE.md` 同步去掉过时引用。
+  4. **视觉规则统一**：`ToastView` 圆点由写死 `Color.green` 改系统语义色 `Color(.systemGreen)`。首页 `SoftEdgeTextView` 上下渐隐保留——顶部有状态栏、底部有 Home Indicator 与悬浮按钮，与弹窗「底部无遮挡」的真实遮挡关系不同，不属同类不一致。
+- **手势仲裁不动**：`ContentVerticalDragBlock` + `ChipBoardView` 双重手势是 v2.8 闪退历史区且已真机验证（自检表 C8）。
+- 教训：依赖系统快照时机的后台清理只认 UIKit 回调一个入口；过渡期方案的前提要按历史失败记录逐条核，不能只凭「独立视图应该在下面」的直觉。
+- 版本：3.1 build 32（两处 `CURRENT_PROJECT_VERSION=32`）。本轮用户明确「全部优化，优化完成之后提交编译」，按规则一次 commit、一次 push、一次 `build.yml`。
+- 真机确认点：进后台前 0.4s 内输入不丢；切档中途词块不再亮到 `(116,116,116)`、不出现黑白反色；首页空态落笔矢量、复制按钮、Toast、划选与后台关弹窗均不变。
 
 ## 六、新的提问给轮转后的自己
 
