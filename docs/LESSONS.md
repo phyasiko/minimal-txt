@@ -519,6 +519,8 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：**iOS 26 sheet 里要稳定的自定义背景色，不要交给 `UIView.backgroundColor` 动态色，直接给 `layer.backgroundColor` 写固定 CGColor**；深浅自适应用「按 `userInterfaceStyle` 选两套 CGColor + `traitCollectionDidChange` 刷新」实现，既跟系统外观又不被 sheet 材质插值/重解析改写。第 55、57 条的颜色方案均已被本条取代，手势部分不变。
 - 版本：3.1 build 24（两处 `CURRENT_PROJECT_VERSION=24`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：深色/浅色下 large 与 medium 词块文字与背景对比一致（深灰底白字 / 浅灰底黑字）；从 medium 拉到 large 再拉回、以及拖动中途，词块背景全程不闪不变；选中态仍为系统蓝；系统深浅外观切换时词块背景随之更新。
+- 构建补充（run `51523668290`）：自检 A/B/C 通过后一次 push（`6d9c18b..35b5cc5`，含 build 23 文档提交与 build 24 修复）+ 一次 workflow 触发，构建 1m55s 一次成功（Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build24-unsigned.ipa` 959,043 字节，SHA256 `fa034f7193f723c415d92e194f43fc803352794771de4faf43833d2eab6dbedf`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=24` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
+- 本次自检表外踩坑（非构建失败，不重推）：① 后台 `gh run watch` 命令必须自带 PAT（`GH_TOKEN` 只在上一命令子 shell 内存里，不落盘），否则 20 次重试全是 rc=4 要求 `gh auth login`；② `gh run view --json` 没有 `duration` / `headMessage` 字段，查询 JSON 字段写错会让整条命令退出码非 0，误看成失败，先以 `status`/`conclusion` 判真实结果。
 
 ## 六、新的提问给轮转后的自己
 
