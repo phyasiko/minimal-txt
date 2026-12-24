@@ -59,6 +59,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
     - `51354300184`（v3.1 build 15，commit `86ce057`，产物 `/workspace/落纸-v3.1-build15-unsigned.ipa`，SHA256 `968c406e817b95482e228b31370f5b4902699de9520dc232348db16530a88181`，956016 字节，3.1 build 15，arm64，unzip -t 通过）；
     - `51358360698`（v3.1 build 16 首次，commit `bf2e91e`，失败：`BigBangSheet.swift:420:5 error: overriding declaration requires an 'override' keyword`，`ContentVerticalDragBlock.init()` 需 `override init()`）；
     - `51358948212`（v3.1 build 16，commit `2fa99c7`，产物 `/workspace/落纸-v3.1-build16-unsigned.ipa`，SHA256 `4bb01e787c7b248d5d7a1e6da87cf3241a9c4bc375bc82ba3a73e0066fcd162b`，959619 字节，3.1 build 16，arm64，unzip -t 通过）；
+    - `51520753883`（v3.1 build 22，含 build 21 词块起手任意方向划选 + 固定背景消闪烁、后台自动关大爆炸弹窗及 Apple 官方准则；commit `7a95bfb`，构建 1m36s，产物 `/workspace/落纸-v3.1-build22-unsigned.ipa`，SHA256 `1172a10ba5dc7bc1fc846d1375a999825d6101adf7593bdb5d3791bb85717bf7`，958038 字节，3.1 build 22，arm64，unzip -t 通过）；
     - `51518336847`（v3.1 build 20，按 HIG Sheets/Detents 把标题栏切档交还系统原生拖动手势与弹簧吸附；commit `b40bcd5`，构建 1m27s，产物 `/workspace/落纸-v3.1-build20-unsigned.ipa`，SHA256 `114c907bceadabdb38341a0620e974b9b10fa46fbb85a46fc475359d4c2cf4e0`，957152 字节，3.1 build 20，arm64，unzip -t 通过）；
     - `51367129282`（v3.1 build 19，标题栏独立于文字渐隐 + 内置 `.large()` 切档连续插值；commit `b7c0d2f`，job 构建 1m51s（runner 排队约 5 分钟），产物 `/workspace/落纸-v3.1-build19-unsigned.ipa`，SHA256 `db4d132128dba4485cd888dafc4a5d103d6f85ec28f89f2baefe7328a0b90aba`，958970 字节，3.1 build 19，arm64，unzip -t 通过）；
     - `51363586530`（v3.1 build 18，包含 build 17 全部改动 + build 18 边缘固定渐隐；commit `88db80f`，产物 `/workspace/落纸-v3.1-build18-unsigned.ipa`，SHA256 `4b138c2a70dfe31e47f809d316536b33e8565ffcf0a67b8465aa288b830d49da`，958753 字节，3.1 build 18，arm64，unzip -t 通过）；
@@ -487,6 +488,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 覆盖范围：进后台（含锁屏）、从后台被系统杀掉、上划关闭 App（都会经过 `.background`）；若进程被直接终止，弹窗随进程消失，重启后 `@State` 重新初始化也不会残留。
 - 版本：3.1 build 22（两处 `CURRENT_PROJECT_VERSION=22`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：弹窗打开时切后台 / 锁屏 / 上划关闭 App，再回前台确认弹窗已关、键盘锁已释放、右下角按钮恢复显示。
+- 构建补充（run `51520753883`）：用户说「编译」后一次 push（`b40bcd5..7a95bfb`，含 build 21/22 与准则文档）+ 一次 workflow 触发，构建 1m36s 一次成功，无编译错误。
 - 官方依据核对（按准则第 4 条）：`UIScene.didEnterBackgroundNotification` / `sceneDidEnterBackground(_:)` 明确要求在返回后拍 App 切换器快照前「清理场景的用户界面」；SwiftUI `ScenePhase` 官方示例即在 `.background` 做资源/界面清理；`UIViewController.dismiss(animated:completion:)` 说明在被呈现控制器上调用会转交呈现控制器处理、completion 在 `viewDidDisappear` 后触发。因此 `.background` + `dismiss(animated: false)` + completion 清理符合 Apple 官方推荐，无需改用 `applicationWillTerminate`。
 
 ## 六、新的提问给轮转后的自己
