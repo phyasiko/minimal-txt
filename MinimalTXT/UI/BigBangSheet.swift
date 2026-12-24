@@ -586,11 +586,12 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 未选中词块的固定不透明背景色（按深浅外观预先写死 RGB，不用动态系统色）。
-    /// `secondarySystemFill` 是动态色且带透明度：sheet 在 medium ↔ large 插值时会改变
-    /// trait / 材质层级，导致「灰 → 白 → 灰」突变；固定不透明色在插值全程保持稳定。
-    private static func chipBackground(for style: UIUserInterfaceStyle) -> UIColor {
-        switch style {
+    /// 未选中词块背景：动态 provider 只依赖 `userInterfaceStyle`，返回不透明色。
+    /// - 跟随系统深浅外观（修复 build 21 把颜色按当下 trait 快照成固定 RGB、深色外观下变白底的问题）；
+    /// - 不用 `secondarySystemFill`（半透明动态色会随 sheet 切档的材质/变暗/trait 插值重新解析，
+    ///   造成 medium ↔ large 过程中「灰 → 白 → 灰」闪烁）；不透明的固定 RGBA 不受材质插值影响。
+    private static let chipFill = UIColor { traits in
+        switch traits.userInterfaceStyle {
         case .dark:
             return UIColor(red: 0.220, green: 0.220, blue: 0.235, alpha: 1)
         default:
@@ -601,21 +602,11 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private func applyStyle(_ chip: BangChip) {
         guard let label = chipViews[chip.id] else { return }
         let on = picked.contains(chip.id)
+        // 文字与选中态恢复原来的系统动态语义色处理
         label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)
-        // 同样把 tintColor 预解析成非动态色，避免 detent 插值时选中态也跟着重解析
-        let selectedBG = UIColor.tintColor.resolvedColor(with: traitCollection)
         label.backgroundColor = on
-            ? selectedBG
-            : (chip.isPunctuation ? .clear : Self.chipBackground(for: traitCollection.userInterfaceStyle))
-    }
-
-    /// 仅在系统深浅外观 / 对比度真正变化时刷新预解析颜色；sheet 切档引起的材质变化不会触发重解析
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle
-            || previousTraitCollection?.accessibilityContrast != traitCollection.accessibilityContrast {
-            applyPickedStyles()
-        }
+            ? UIColor.tintColor
+            : (chip.isPunctuation ? .clear : Self.chipFill)
     }
 
     // MARK: - 布局（FlowLayout）

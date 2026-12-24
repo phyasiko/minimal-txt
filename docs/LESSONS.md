@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 22)`，显示名 `落纸`。
+当前版本 `3.1 (build 23)`，显示名 `落纸`。
 
 ---
 
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 22`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 23`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -481,6 +481,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法：`ChipBoardView.chipBackground(for:)` 按 `userInterfaceStyle` 返回固定不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）；选中态改用 `UIColor.tintColor.resolvedColor(with: traitCollection)` 预解析成非动态色；`traitCollectionDidChange` 仅在 `userInterfaceStyle` 或 `accessibilityContrast` 真正变化时 `applyPickedStyles()`；显式设 `contentView.backgroundColor = .clear`（`hosting`/`ChipBoardView`/`scrollView` 原本已 `.clear`）。
 - 版本：3.1 build 21（两处 `CURRENT_PROJECT_VERSION=21`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：① 词块起手向下/斜向滑动能否稳定划选且不带动面板；② 空白处起手能否滚动词块/切档；③ medium↔large 全过程中词块背景是否无闪变；④ 深浅外观切换时颜色是否随之更新。
+- **后续修正（build 23）**：固定不透明 RGB 在深色外观真机翻车（词块白底、文字不可见），见第 57 条；本条的手势部分保留，颜色部分已被 build 23 取代。
 ### 56. v3.1 build 22：App 进后台 / 关闭时大爆炸弹窗自动关闭
 - 需求：App 到后台之后或者关闭之后，大爆炸弹窗自动关闭（回前台不要残留）。
 - 接线：`RootView` 已监听 `@Environment(\.scenePhase)` 并持有 `@State bangController`。在 `.background` 分支先置 `bangController = nil`（让右下角按钮立即恢复，且避免 dismiss completion 回调误清新的控制器），再调 `controller.dismissForAppBackground()`。
@@ -490,6 +491,15 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 真机确认点：弹窗打开时切后台 / 锁屏 / 上划关闭 App，再回前台确认弹窗已关、键盘锁已释放、右下角按钮恢复显示。
 - 构建补充（run `51520753883`）：用户说「编译」后一次 push（`b40bcd5..7a95bfb`，含 build 21/22 与准则文档）+ 一次 workflow 触发，构建 1m36s 一次成功，无编译错误。
 - 官方依据核对（按准则第 4 条）：`UIScene.didEnterBackgroundNotification` / `sceneDidEnterBackground(_:)` 明确要求在返回后拍 App 切换器快照前「清理场景的用户界面」；SwiftUI `ScenePhase` 官方示例即在 `.background` 做资源/界面清理；`UIViewController.dismiss(animated:completion:)` 说明在被呈现控制器上调用会转交呈现控制器处理、completion 在 `viewDidDisappear` 后触发。因此 `.background` + `dismiss(animated: false)` + completion 清理符合 Apple 官方推荐，无需改用 `applicationWillTerminate`。
+### 57. v3.1 build 23：恢复文字动态语义色 + 深浅自适应不透明动态背景（修复深色白底）
+- 真机反馈（build 22 截图）：深色外观下大爆炸词块变成近白圆角底、文字几乎看不见。根因是 build 21 的 `chipBackground(for: traitCollection.userInterfaceStyle)` + `UIColor.tintColor.resolvedColor(with:)` 在 `ChipBoardView` 拿到的是浅色 trait，把颜色一次性快照成固定不透明 RGB，系统深浅外观后来变化时未正确同步（`traitCollectionDidChange` 条件也没救回来）。
+- 用户指示：「文字方面你处理有问题，可以恢复原来的文字处理方式；但需要优化文字背景在半屏或全屏状态下背景闪烁问题。」
+- 修法（最小改动，只动 `applyStyle`）：
+  - 恢复原文字与选中态处理：`label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)`、`on ? UIColor.tintColor : ...`；删掉 `traitCollectionDidChange`、`chipBackground(for:)`、`resolvedColor` 预解析。
+  - 未选中背景改为 `static let chipFill = UIColor { traits in ... }` 动态 provider：**只依赖 `traits.userInterfaceStyle`** 返回不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）。它是动态色，会随系统深浅外观自动重新解析（不会像 build 21 卡在固定浅色）；同时不依赖 sheet detent 插值时的 `userInterfaceLevel`/材质/变暗等 trait，也不透明，因此 medium ↔ large 过程中不会「灰→白→灰」闪烁。
+- 教训：**修动态色闪烁不要把它快照成固定 RGB**；用只依赖稳定 trait（如 `userInterfaceStyle`）的动态 provider + 不透明色，既保留深浅自适应又避开瞬态材质解析。手势部分（build 21）与后台关弹窗（build 22）未动。
+- 版本：3.1 build 23（两处 `CURRENT_PROJECT_VERSION=23`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：浅色与深色外观下词块文字/背景对比清晰；medium ↔ large 拖动过程中词块背景无闪变。
 
 ## 六、新的提问给轮转后的自己
 
