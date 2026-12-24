@@ -593,6 +593,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 版本：3.1 build 30（两处 `CURRENT_PROJECT_VERSION=30`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：词块最后一行到底部清晰不淡出，向上滚动时仍在导航栏下方淡出；「复制」呈 iOS 26 玻璃胶囊两字按钮，未选中词时禁用态正常；切档瞬闪修复仍生效。
 
+### 65. v3.1 build 31：首页所有文字清空，空态改为「要落笔」纯矢量图形
+- 用户指示：「把首页的所有所有文字全部去掉。只留下一个像在纸张上要落笔的一个矢量图形。一旦首页有文字，那个矢量图形就消失掉。」
+- 改动（`RootView.swift`）：
+  - 删除首页唯一文字 `Text("直接开始写")`（build 28 精简后剩下的占位文案），`safeTopPadding` 注释同步改为描述空态矢量标记位置。
+  - 新增 `PenTouchPaperMark`：纯 SwiftUI `Path` 矢量（钢笔笔尖轮廓与中缝 + 纸面基线 + 落笔点圆点），`stroke`/`fill` 均取系统语义色 `Color(.tertiaryLabel)`，深浅外观自适应，不写 RGB、不用图片或 SF Symbol；44×44，位置沿用 `EditorStyle.insetLeft` / `EditorStyle.insetTop + safeTopPadding` 与正文首行齐平；`accessibilityHidden(true)`。
+  - `if store.text.isEmpty` 条件渲染：一旦首页出现文字立即消失，无延迟淡出、不与首字重叠；右下角悬浮按钮与 Toast 保持原样。
+- 教训：空态引导遵循「打开就是一张纸」的产品设定，宁可用极简矢量意象也不放任何文字；图形仍用系统语义色，符合最高准则「参考苹果官方及苹果官方推荐」。
+- 版本：3.1 build 31（两处 `CURRENT_PROJECT_VERSION=31`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：首页空态只有落笔矢量图形、无任何文字；输入任意字符后图形立即消失；深浅外观下图形颜色跟随系统；删除全部文字后图形重新出现。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

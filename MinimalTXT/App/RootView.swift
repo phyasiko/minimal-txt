@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct RootView: View {
-    /// 占位文案的额外上边距：让「直接开始写」落在状态栏下方，与正文首行齐平。
+    /// 空态矢量标记（替代原占位文案）的额外上边距：落在状态栏下方，与正文首行齐平。
     private let safeTopPadding: CGFloat = 54
 
     // 品牌名统一在 Brand.displayName，改一处即可。
@@ -37,9 +37,7 @@ struct RootView: View {
             .ignoresSafeArea(.container, edges: [.top, .bottom])
 
             if store.text.isEmpty {
-                Text("直接开始写")
-                    .font(.system(size: EditorStyle.fontSize))
-                    .foregroundStyle(Color(.tertiaryLabel))
+                PenTouchPaperMark()
                     .padding(.leading, EditorStyle.insetLeft)
                     .padding(.top, EditorStyle.insetTop + safeTopPadding)
                     .allowsHitTesting(false)
@@ -177,6 +175,55 @@ struct RootView: View {
             top = presented
         }
         return top
+    }
+}
+
+// MARK: - 首页空态矢量标记
+
+/// 「在纸张上要落笔」的纯矢量图形：一支钢笔笔尖悬在纸面基线上方，正对落笔点。
+/// 全部由 SwiftUI `Path` 绘制，颜色用系统语义色 `.tertiaryLabel`（深浅外观自适应），
+/// 不使用任何文字、SF Symbol 或自写 RGB；只在首页全文为空时显示，一有文字立即消失。
+private struct PenTouchPaperMark: View {
+    private static let ink = Color(.tertiaryLabel)
+
+    var body: some View {
+        ZStack {
+            Path { p in
+                // 笔尖（尖端正对纸面落笔点，尚未触纸）
+                let tip = CGPoint(x: 27, y: 34)
+                let leftWing = CGPoint(x: 20.6, y: 19.2)
+                let rightWing = CGPoint(x: 12.2, y: 27.6)
+                let shoulder = CGPoint(x: 14.3, y: 21.3)
+                let leftTail = CGPoint(x: 13.5, y: 12.1)
+                let rightTail = CGPoint(x: 5.1, y: 20.5)
+
+                p.move(to: leftTail)
+                p.addLine(to: leftWing)
+                p.addCurve(to: rightWing, control1: shoulder, control2: shoulder)
+                p.addLine(to: rightTail)
+
+                p.move(to: leftWing)
+                p.addLine(to: tip)
+                p.addLine(to: rightWing)
+
+                // 笔尖中缝
+                p.move(to: CGPoint(x: 24.9, y: 31.9))
+                p.addLine(to: CGPoint(x: 15.7, y: 22.7))
+
+                // 纸面基线
+                p.move(to: CGPoint(x: 4, y: 38))
+                p.addLine(to: CGPoint(x: 40, y: 38))
+            }
+            .stroke(Self.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+
+            // 落笔点
+            Path { p in
+                p.addEllipse(in: CGRect(x: 25.7, y: 36.7, width: 2.6, height: 2.6))
+            }
+            .fill(Self.ink)
+        }
+        .frame(width: 44, height: 44)
+        .accessibilityHidden(true)
     }
 }
 
