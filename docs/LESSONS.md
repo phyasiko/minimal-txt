@@ -566,6 +566,23 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 版本：3.1 build 28（两处 `CURRENT_PROJECT_VERSION=28`）。
 - 构建补充（run `51534183724`）：自检 A/B/C 通过后一次 push（`fbe68af..2942b33`，含 build 26 文档提交、build 27 切档 mask 冻结与 build 28 占位文案）+ 一次 workflow 触发，构建 1m0s 一次成功（Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build28-unsigned.ipa` 958,937 字节，SHA256 `c2c852f701fbecb6744db0e42d45460bf4ba538b512e92a036a89b256227d052`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=28` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
 
+### 63. v3.1 build 29：录屏逐帧证实方案 A 不足，叠加过渡期不透明背衬（方案 B）
+- 用户发来落纸真机录屏（220×480、1.75s、103 帧，半屏拉至全屏），要求直接看闪烁过程。
+- 逐帧实际像素（sheet 背景 vs 词块背景）：
+  - 帧 1–29（半屏静止）：sheet `(28,28,28)`，词块 `(54,54,54)`；
+  - 帧 30–38（起手）：sheet `(28,28,28)`，词块 `(54~55)`；
+  - 帧 43（过渡峰值）：sheet `(36~38)`，词块 **`(116,116,116)`**；
+  - 帧 44–74（上拉过程）：sheet `(26,25,27)`，词块 **`(87~92, 86~91, 88~93)`**；
+  - 帧 75–103（全屏静止）：sheet `(26,25,27)`，词块 `(49,48,50)`。
+- 结论：sheet 背景全程稳定（28→26），词块却从 54 亮到 88~116 再落回 49，亮度翻倍；**方案 A（build 28 摘 `layer.mask`）未消除闪烁**，主因是半透明 `secondarySystemFill` 在 iOS 26 sheet detent 材质插值期间被重解析/重新合成。
+- 修法（方案 B，最小叠加，静止态语义色不动）：
+  - `ChipBoardView` 新增 `chipBackdrops: [Int: UIView]`，与 `UILabel` 一一对应、位于 label 下方，静止态 `isHidden = true`；`layoutChips` 同步 frame。
+  - `opaqueChipFill(for:)` 按当前 trait 实时合成：把半透明 `.secondarySystemFill` 叠到不透明 `.tertiarySystemBackground`（后者先与 `.systemBackground` 合成保证 alpha=1），得到与静止态视觉等效的不透明 CGColor；**不写死全局 RGB、不锁深色模式**，选中态取当前 trait 的 `UIColor.tintColor`。
+  - `updateDetentMaskFreeze()` 进入切档高度插值时启用背衬并将 `label.backgroundColor` 置 clear，停稳 0.18s 后无动画隐藏背衬、恢复 `applyStyle` 系统语义色与 `edgeFadeLayer`。用独立 `UIView` 承托不透明色，避开 build 24 中 `UILabel`（含 `layer.backgroundColor`）在 medium 档被系统覆盖的坑。
+- 教训：**真机录屏逐帧取色比文字推断可靠**；先确认「sheet 背景稳定、只有半透明填充亮起」即可锁定 `secondarySystemFill` 材质插值，不必再改色值或自绘词块。静止态仍交系统、只在过渡期加不透明背衬，是兼顾「当作系统弹窗」与「不闪」的平衡点。
+- 版本：3.1 build 29（两处 `CURRENT_PROJECT_VERSION=29`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：medium ↔ large 来回拖动及拖动中途，词块不再亮到 88~116；停稳后回到系统语义色、上下边缘渐隐恢复；文字、选中蓝、划选手势、后台关弹窗均不变。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

@@ -449,6 +449,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private var bottomInset: CGFloat = 0
 
     private var chipViews: [Int: UILabel] = [:]
+    /// 仅切档过渡期显示的不透明背衬：静止态隐藏，词块仍完全由系统语义色绘制
+    private var chipBackdrops: [Int: UIView] = [:]
     private var chipFrames: [Int: CGRect] = [:]
     private var layoutWidth: CGFloat = 0
     private var lastLayoutBottomInset: CGFloat = -1
@@ -456,9 +458,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     /// 首次布局 / 重建词块后，把词块对齐到顶部渐隐带之下（首行不被渐隐压住）
     private var pendingTopSnap = true
 
-    /// medium ↔ large 切档期间的系统高度插值：摘掉 `layer.mask` 的离屏合成，避免
-    /// 半透明 `secondarySystemFill` 在过渡帧被重新合成成偏亮色（闪一下）。
-    /// 静止态与滚动词块时高度不变，mask 保持原样，边缘渐隐观感完全不变。
+    /// medium ↔ large 切档期间的系统高度插值：摘掉 `layer.mask` 离屏合成，并临时启用
+    /// 不透明词块背衬，避开半透明 `secondarySystemFill` 被 sheet 材质插值重解析而瞬亮。
+    /// 静止态与滚动词块时高度不变：背衬隐藏、mask 保持原样，全部交回系统语义色。
     private var lastDetentHeight: CGFloat = -1
     private var isDetentMaskFrozen = false
     private var maskRestoreWorkItem: DispatchWorkItem?
@@ -584,12 +586,22 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     private func rebuildChipViews() {
         chipViews.values.forEach { $0.removeFromSuperview() }
+        chipBackdrops.values.forEach { $0.removeFromSuperview() }
         chipViews.removeAll()
+        chipBackdrops.removeAll()
         chipFrames.removeAll()
 
         pendingTopSnap = true
         layoutWidth = -1 // 强制下一次 layoutSubviews 重排
         for chip in chips {
+            let backdrop = UIView()
+            backdrop.layer.cornerRadius = 7
+            backdrop.layer.cornerCurve = .continuous
+            backdrop.isHidden = true
+            backdrop.isUserInteractionEnabled = false
+            contentView.addSubview(backdrop)
+            chipBackdrops[chip.id] = backdrop
+
             let label = UILabel()
             label.text = chip.text
             label.font = Self.chipFont
@@ -608,12 +620,14 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         for chip in chips {
             applyStyle(chip)
         }
+        if isDetentMaskFrozen {
+            setDetentBackdrops(true)
+        }
     }
 
-    /// 词块一律使用系统自带语义色（与 build 19 一致）：
+    /// 静止态：词块一律使用系统自带语义色（与 build 19 一致）：
     /// 未选中背景 `secondarySystemFill`、文字 `.label` / `.secondaryLabel`，
-    /// 选中态 `UIColor.tintColor` + `.white`；深浅外观、材质与切档全部交系统管理，
-    /// 不自写 RGB、不用固定 CGColor、不自绘视图。
+    /// 选中态 `UIColor.tintColor` + `.white`；深浅外观、材质与切档全部交系统管理。
     private func applyStyle(_ chip: BangChip) {
         guard let label = chipViews[chip.id] else { return }
         let on = picked.contains(chip.id)
@@ -621,6 +635,58 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         label.backgroundColor = on
             ? UIColor.tintColor
             : (chip.isPunctuation ? .clear : .secondarySystemFill)
+    }
+
+    /// 过渡期不透明等效底色：从系统语义色按当前外观实时合成（不写死全局 RGB），
+    /// 用不透明的 `tertiarySystemBackground` 叠上半透明 `secondarySystemFill`，
+    /// 视觉与静止态一致，但不随 sheet 材质插值重新解析，避免「亮一下」。
+    private static func opaqueChipFill(for traits: UITraitCollection) -> CGColor {
+        func components(_ color: UIColor) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
+            let resolved = color.resolvedColor(with: traits)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return (r, g, b, a)
+        }
+        let fill = components(.secondarySystemFill)
+        let base = components(.tertiarySystemBackground)
+        let opaque = components(.systemBackground)
+        // 先把（可能带 alpha 的）tertiarySystemBackground 合成到 systemBackground 上
+        let br = base.0 * base.3 + opaque.0 * (1 - base.3)
+        let bg = base.1 * base.3 + opaque.1 * (1 - base.3)
+        let bb = base.2 * base.3 + opaque.2 * (1 - base.3)
+        return UIColor(
+            red: fill.0 * fill.3 + br * (1 - fill.3),
+            green: fill.1 * fill.3 + bg * (1 - fill.3),
+            blue: fill.2 * fill.3 + bb * (1 - fill.3),
+            alpha: 1
+        ).cgColor
+    }
+
+    /// 仅在切档过渡期启用不透明背衬；停用即恢复纯系统语义色，静止观感不变。
+    private func setDetentBackdrops(_ enabled: Bool) {
+        let traits = traitCollection.userInterfaceStyle != .unspecified
+            ? traitCollection
+            : (window?.traitCollection ?? UIScreen.main.traitCollection)
+        let fill = enabled ? Self.opaqueChipFill(for: traits) : nil
+        let selected = enabled ? UIColor.tintColor.resolvedColor(with: traits).cgColor : nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for chip in chips {
+            guard let label = chipViews[chip.id], let backdrop = chipBackdrops[chip.id] else { continue }
+            let on = picked.contains(chip.id)
+            if enabled, let fill = fill, let selected = selected {
+                backdrop.isHidden = false
+                backdrop.layer.backgroundColor = on
+                    ? selected
+                    : (chip.isPunctuation ? UIColor.clear.cgColor : fill)
+                label.backgroundColor = .clear
+            } else {
+                backdrop.isHidden = true
+                backdrop.layer.backgroundColor = nil
+                applyStyle(chip)
+            }
+        }
+        CATransaction.commit()
     }
 
     // MARK: - 布局（FlowLayout）
@@ -639,9 +705,9 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         updateEdgeFade()
     }
 
-    /// 切档/跟手拖动期间临时摘掉 `layer.mask`（`edgeFadeLayer` 会强制整个滚动区走离屏合成，
-    /// 半透明 `secondarySystemFill` 在离屏通道里重新合成会短暂变亮）；
-    /// 高度停止变化约 0.18s 后恢复 mask。系统原生切档手势、物理感与静止态渐隐都不动。
+    /// 切档/跟手拖动高度插值期间：摘掉 `layer.mask` 离屏合成，并启用不透明词块背衬，
+    /// 避开半透明 `secondarySystemFill` 因 sheet 材质插值瞬亮；
+    /// 高度停止变化约 0.18s 后一并恢复 mask 与系统语义色。系统原生切档手势与物理感都不动。
     private func updateDetentMaskFreeze() {
         let height = bounds.height
         guard height > 1 else { return }
@@ -658,6 +724,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             CATransaction.setDisableActions(true)
             layer.mask = nil
             CATransaction.commit()
+            setDetentBackdrops(true)
         }
         maskRestoreWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -666,6 +733,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             self.maskRestoreWorkItem = nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            self.setDetentBackdrops(false)
             self.updateEdgeFade()
             self.layer.mask = self.edgeFadeLayer
             CATransaction.commit()
@@ -694,6 +762,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             }
             let frame = CGRect(x: x, y: y, width: min(w, available), height: Self.chipMinHeight)
             frames[chip.id] = frame
+            chipBackdrops[chip.id]?.frame = frame
             label?.frame = frame
             x += frame.width + Self.spacing
             rowHeight = max(rowHeight, frame.height)
