@@ -59,6 +59,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
     - `51354300184`（v3.1 build 15，commit `86ce057`，产物 `/workspace/落纸-v3.1-build15-unsigned.ipa`，SHA256 `968c406e817b95482e228b31370f5b4902699de9520dc232348db16530a88181`，956016 字节，3.1 build 15，arm64，unzip -t 通过）；
     - `51358360698`（v3.1 build 16 首次，commit `bf2e91e`，失败：`BigBangSheet.swift:420:5 error: overriding declaration requires an 'override' keyword`，`ContentVerticalDragBlock.init()` 需 `override init()`）；
     - `51358948212`（v3.1 build 16，commit `2fa99c7`，产物 `/workspace/落纸-v3.1-build16-unsigned.ipa`，SHA256 `4bb01e787c7b248d5d7a1e6da87cf3241a9c4bc375bc82ba3a73e0066fcd162b`，959619 字节，3.1 build 16，arm64，unzip -t 通过）；
+    - `51518336847`（v3.1 build 20，按 HIG Sheets/Detents 把标题栏切档交还系统原生拖动手势与弹簧吸附；commit `b40bcd5`，构建 1m27s，产物 `/workspace/落纸-v3.1-build20-unsigned.ipa`，SHA256 `114c907bceadabdb38341a0620e974b9b10fa46fbb85a46fc475359d4c2cf4e0`，957152 字节，3.1 build 20，arm64，unzip -t 通过）；
     - `51367129282`（v3.1 build 19，标题栏独立于文字渐隐 + 内置 `.large()` 切档连续插值；commit `b7c0d2f`，job 构建 1m51s（runner 排队约 5 分钟），产物 `/workspace/落纸-v3.1-build19-unsigned.ipa`，SHA256 `db4d132128dba4485cd888dafc4a5d103d6f85ec28f89f2baefe7328a0b90aba`，958970 字节，3.1 build 19，arm64，unzip -t 通过）；
     - `51363586530`（v3.1 build 18，包含 build 17 全部改动 + build 18 边缘固定渐隐；commit `88db80f`，产物 `/workspace/落纸-v3.1-build18-unsigned.ipa`，SHA256 `4b138c2a70dfe31e47f809d316536b33e8565ffcf0a67b8465aa288b830d49da`，958753 字节，3.1 build 18，arm64，unzip -t 通过）；
   - 失败（已修）：`51309041830`（v2.1 初版，`extra argument 'height' in call`）、`51324775535`（v2.7 build 9 初版，commit `b70fc4a`，4 个编译错误，见第五点五 B 类）。
@@ -468,6 +469,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
   - `presentationDetents([.medium, .large])` 的精确 50% medium → 保持 custom `0.52 * maximumDetentValue` + 内置 `.large()`（半屏略低给原文多留空间，全屏由系统连续插值两侧留白与圆角）。半屏不变暗、全屏变暗（`largestUndimmedDetentIdentifier = medium`）也沿用已确认观感。
 - 版本：3.1 build 20（两处 `CURRENT_PROJECT_VERSION=20`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 风险/真机确认点：系统 sheet 自带 drag pan 在标题栏起手能否仅凭 `ContentVerticalDragBlock` 就与内容区拖动正确分工（若内容区仍能带动面板，优先检查拦截器的 `shouldBeRequiredToFailBy` 而非恢复自定义 pan）；半屏继续下拉是否被系统原生弹簧弹回且不关闭。
+- 构建补充（run `51518336847`）：用户说「编译」后一次 push（含 `9f466bf` 文档提交）+ 一次 workflow 触发，构建 1m27s 一次成功，无编译错误；产物校验如上。
 
 ## 六、新的提问给轮转后的自己
 
