@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 29）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 30）
 
-> 显示名「落纸」，版本 3.1（build 29）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 30）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -105,6 +105,7 @@ MinimalTXTApp
   - v3.1 build 22：`RootView.onChange(of: scenePhase)` 在 `.background` 时置空 `bangController` 并调用 `BigBangSheetController.dismissForAppBackground()`（`dismiss(animated: false)`，`guard presentingViewController != nil && !isBeingDismissed`）；进后台含随后被系统关闭/杀进程，`viewWillDisappear` 同步清 shield 与键盘锁，回前台弹窗不残留。
   - v3.1 build 23：恢复 `applyStyle` 原文字与选中态动态语义色（`.white`/`.secondaryLabel`/`.label` + `UIColor.tintColor`），删掉 `traitCollectionDidChange` 与预解析；未选中背景改用 `UIColor { traits in ... }` 动态 provider（**已被 build 24 取代**：iOS 26 medium 档仍会把 `UILabel.backgroundColor` 动态色重解析成当前 `.label`，出现黑底黑字/白底白字）。
   - v3.1 build 24：尝试把固定不透明 CGColor 直接写入 `label.layer.backgroundColor` 绕开动态色解析（真机 medium 档仍被系统覆盖成 `.label`，证明该路不通）。
+  - v3.1 build 30：按用户指示精简弹窗视觉：① 撤掉 `ChipBoardView` 底部渐隐遮罩与 `bottomFadeHeight`，`edgeFadeLayer` 改为两段 `[clear, black]` 只做顶部 `topFadeHeight=16` 柔化，`scrollView.contentInset.bottom` 归零，词块自然显示到弹窗底部；② 头部「复制」按钮改 `Button("复制").buttonStyle(.glass)`（iOS 26 Liquid Glass 胶囊，纯两字、无图标/自定底色，`#available(iOS 26.0, *)` 兼容 iOS 17 部署目标）；过渡期不透明背衬与静止态系统语义色保持不变。
   - v3.1 build 29：真机 103 帧录屏逐帧采样证实方案 A 不足（词块半屏 `(54,54,54)` → 过渡亮到 `(88~92)`、峰值 `(116,116,116)` → 全屏 `(49,48,50)`，sheet 背景仅 `(28,28,28)`→`(26,25,27)`）。在方案 A 基础上叠加方案 B：`ChipBoardView` 新增 `chipBackdrops`（每个词块一个独立 `UIView`，静止态隐藏），`opaqueChipFill(for:)` 用当前 trait 实时把系统语义色 `secondarySystemFill` 合成到不透明的 `tertiarySystemBackground` 上得到等效不透明 CGColor（不写死全局 RGB）；切档高度插值期间启用背衬并把 `label.backgroundColor` 置 clear，停稳 0.18s 后一并恢复背衬隐藏、系统语义色与 `edgeFadeLayer`。独立 `UIView` 避开 build 24 中 `UILabel` 背景被系统覆盖的坑。
   - v3.1 build 28：`RootView` 空态占位文案由「粘贴进来，或者直接开始写」精简为「直接开始写」，去掉粘贴引导；注释同步，正文入口与剪贴板收录逻辑未动。
   - v3.1 build 27：针对 medium ↔ large 过渡瞬闪做最小隔离，不动静止态语义色与系统原生切档：`ChipBoardView` 新增 `updateDetentMaskFreeze()`，`layoutSubviews` 检测到 `bounds.height` 变化时临时 `layer.mask = nil`（避开 `edgeFadeLayer` 强制离屏合成导致半透明 `secondarySystemFill` 瞬亮），每次高度变化重置 0.18s 恢复任务，高度稳定后包 `CATransaction.setDisableActions(true)` 调 `updateEdgeFade()` 并恢复 `layer.mask = edgeFadeLayer`；首次布局记基线不触发，滚动词块高度不变不触发。

@@ -583,6 +583,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 版本：3.1 build 29（两处 `CURRENT_PROJECT_VERSION=29`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：medium ↔ large 来回拖动及拖动中途，词块不再亮到 88~116；停稳后回到系统语义色、上下边缘渐隐恢复；文字、选中蓝、划选手势、后台关弹窗均不变。
 
+### 64. v3.1 build 30：撤底部遮罩，仅留顶部渐隐；「复制」改 iOS 26 Liquid Glass 按钮
+- 用户指示：「弹窗最下方不要加遮罩，下方没有任何遮挡；上方加遮罩是因为要显示大爆炸和复制这两个文字。同时把复制按钮优化成 iOS 26 的那一种按钮，就单单两个字。」
+- 改动（`BigBangSheet.swift`）：
+  - `ChipBoardView`：`edgeFadeLayer.colors` 由四段 `[clear, black, black, clear]` 改为两段 `[clear, black]`，`updateEdgeFade()` 只设 `locations = [0, topStop]`；删除 `bottomFadeHeight`，`scrollView.contentInset.bottom` 改为 0。底部不再淡出，词块自然显示到弹窗底边；顶部 `topFadeHeight=16` 保留，词块滚入导航栏时淡出。
+  - `BigBangSheetContent.header`：抽出 `copyButton`，iOS 26 下 `Button("复制").buttonStyle(.glass)`（Apple 官方 `GlassButtonStyle`，Liquid Glass 胶囊、纯两字、无图标与自定底色）；工程 `IPHONEOS_DEPLOYMENT_TARGET = 17.0`，用 `#available(iOS 26.0, *)` 包住，低版本退回系统默认按钮。
+  - 静止态系统语义色、切档过渡期不透明背衬、手势与后台关闭未动。
+- 教训：**遮罩只服务于真实遮挡关系**——顶部因为有独立导航栏才需要词块淡出，底部没有遮挡就不该加渐隐；按钮样式直接用系统 iOS 26 提供的 `buttonStyle(.glass)`，不自绘胶囊/不写死颜色，符合最高准则「参考苹果官方及苹果官方推荐」。
+- 版本：3.1 build 30（两处 `CURRENT_PROJECT_VERSION=30`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：词块最后一行到底部清晰不淡出，向上滚动时仍在导航栏下方淡出；「复制」呈 iOS 26 玻璃胶囊两字按钮，未选中词时禁用态正常；切档瞬闪修复仍生效。
+
 ## 六、新的提问给轮转后的自己
 
 1. 先读本文件 + `docs/ARCHITECTURE.md` + `git log --oneline -10`。

@@ -45,22 +45,28 @@ struct BigBangSheetContent: View {
 
             Spacer()
 
-            Button {
-                onCopy(selectedText)
-            } label: {
-                Text("复制")
-                    .font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 4)
-            }
-            .disabled(picked.isEmpty)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
+            copyButton
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: picked.count)
         }
         .padding(.horizontal, 22)
         // 参考系统弹窗（「文件」/ TxtEdit 同款）：顶部不画横条、不摆 grabber，
         // 留出与系统大圆角匹配的呼吸空间，拖动/吸附仍由系统 sheet 手势负责
         .padding(.top, 22)
         .padding(.bottom, 10)
+    }
+
+    /// iOS 26 系统 Liquid Glass 胶囊按钮：只有「复制」两个字，不加图标与自定义底色。
+    /// 工程部署目标为 iOS 17，用 `#available` 保护，低版本退回系统默认按钮样式。
+    @ViewBuilder
+    private var copyButton: some View {
+        if #available(iOS 26.0, *) {
+            Button("复制") { onCopy(selectedText) }
+                .buttonStyle(.glass)
+                .disabled(picked.isEmpty)
+        } else {
+            Button("复制") { onCopy(selectedText) }
+                .disabled(picked.isEmpty)
+        }
     }
 
     /// 词块区：原生 UIScrollView + 自加手势，实现「点按选中 / 横向划动逐词选中」。
@@ -491,9 +497,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private static let lineSpacing: CGFloat = 5
     /// 词块高度：贴近字高（15pt 字 + 上下各约 7pt），单字词块约 29×30pt，接近窄正方形
     private static let chipMinHeight: CGFloat = 30
-    /// 顶部/底部边缘过渡的渐隐高度（同时用作滚动区 contentInset，让首末行默认不被淡掉）
+    /// 仅顶部边缘过渡高度（词块滚到上方导航栏时淡出；底部不做遮罩，内容自然到底）
     private static let topFadeHeight: CGFloat = 16
-    private static let bottomFadeHeight: CGFloat = 22
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -509,13 +514,8 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         backgroundColor = .clear
         clipsToBounds = true
 
-        // 边缘柔化：词块滚动区顶部/底部渐隐淡出（和首页同样的渐隐做法，不用实色遮罩）
-        edgeFadeLayer.colors = [
-            UIColor.clear.cgColor,
-            UIColor.black.cgColor,
-            UIColor.black.cgColor,
-            UIColor.clear.cgColor
-        ]
+        // 仅顶部柔化：词块向上滚入「大爆炸 / 复制」导航栏时淡出；底部不加遮罩，自然显示到底
+        edgeFadeLayer.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
         edgeFadeLayer.startPoint = CGPoint(x: 0.5, y: 0)
         edgeFadeLayer.endPoint = CGPoint(x: 0.5, y: 1)
         layer.mask = edgeFadeLayer
@@ -528,10 +528,10 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         // 而不是把手势交给系统 sheet（防止「按着词块往下拉，把面板一起带下去」）
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
-        // 顶部/底部各留出一段「过渡专用留白」：只有滚动进入这段的词块文字才参与渐隐，
-        // 首行与末行默认位置清晰，不与边缘过渡重合；上面的「大爆炸 / 复制」导航栏完全不受影响。
+        // 顶部预留渐隐带：只有滚动进入这段的词块文字才淡出，首行默认位置清晰；
+        // 底部不设过渡留白与遮罩，词块自然显示到弹窗底部。
         scrollView.contentInset = UIEdgeInsets(
-            top: Self.topFadeHeight, left: 0, bottom: Self.bottomFadeHeight, right: 0
+            top: Self.topFadeHeight, left: 0, bottom: 0, right: 0
         )
         scrollView.delegate = self
         addSubview(scrollView)
@@ -795,8 +795,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         CATransaction.setDisableActions(true)
         edgeFadeLayer.frame = bounds
         let topStop = min(Self.topFadeHeight / height, 0.45)
-        let bottomStop = max(1 - Self.bottomFadeHeight / height, topStop)
-        edgeFadeLayer.locations = [0, NSNumber(value: topStop), NSNumber(value: bottomStop), 1]
+        edgeFadeLayer.locations = [0, NSNumber(value: topStop)]
         CATransaction.commit()
     }
 
