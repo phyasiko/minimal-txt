@@ -613,6 +613,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 教训：依赖系统快照时机的后台清理只认 UIKit 回调一个入口；过渡期方案的前提要按历史失败记录逐条核，不能只凭「独立视图应该在下面」的直觉。
 - 版本：3.1 build 32（两处 `CURRENT_PROJECT_VERSION=32`）。本轮用户明确「全部优化，优化完成之后提交编译」，按规则一次 commit、一次 push、一次 `build.yml`。
 - 真机确认点：进后台前 0.4s 内输入不丢；切档中途词块不再亮到 `(116,116,116)`、不出现黑白反色；首页空态落笔矢量、复制按钮、Toast、划选与后台关弹窗均不变。
+- 构建结果：run `51541107911`（commit `6068827`），2m4s 一次成功（Checkout/工具链自检/Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build32-unsigned.ipa`，961,485 字节，SHA256 `4b156fffe183f47009c3b5fb1b0912001893798fd4a705db59e2d8fadd9b372b`，`unzip -t` 无错，`CFBundleDisplayName=落纸` / `CFBundleIdentifier=com.phyasiko.minimaltxt` / `CFBundleShortVersionString=3.1` / `CFBundleVersion=32` / `MinimumOSVersion=17.0`，arm64 `cffaedfe`，`dict.txt` 1,787,593 字节。
 
 ## 六、新的提问给轮转后的自己
 
