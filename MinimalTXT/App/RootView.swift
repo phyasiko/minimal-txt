@@ -142,7 +142,7 @@ struct RootView: View {
     }
 
     /// 用系统原生 sheet（`UISheetPresentationController`）弹出大爆炸：
-    /// 跟手拖动、惯性、吸附、圆角、grabber、背景缩放变暗都由系统实现。
+    /// 跟手拖动、惯性、速度吸附、系统弹簧、圆角与背景变暗都由系统实现（不显示 grabber）。
     private func presentBigBang(chips: [BangChip]) {
         guard bangController == nil, let host = topViewController() else { return }
         let controller = BigBangSheetController(chips: chips)

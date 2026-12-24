@@ -130,11 +130,12 @@ struct BigBangSheetContent: View {
 // MARK: - 系统原生 sheet 承载
 
 /// 大爆炸弹窗：用系统 `UISheetPresentationController`（与「文件」App 同款原生 sheet）。
-/// - 默认半屏（自定义 medium 0.52），可上拉到全屏（系统内置 `.large()`，连续插值两侧留白与圆角）；
+/// - 默认半屏（自定义 medium 0.52），可上拉到全屏（系统内置 `.large()`）；
 /// - 半屏时背景不变暗、可透出原文；到全屏才变暗；
+/// - 跟手拖拽、初始速度吸附、弹簧阻尼、圆角/两侧留白连续插值全部使用系统 sheet 自带手势（不手写动画、不覆写系统 spring）；
 /// - 圆角、材质、安全区交系统；不自绘 grabber 横条；
-/// - 只有顶部标题栏（「大爆炸」/「复制」那一行）能拖动 sheet；其它区域拖动不会拽走面板；
-/// - 点击面板外部任意位置关闭；弹窗期间的键盘锁定由 RootView 通过 `onKeyboardLock` 接线。
+/// - 系统原生拖动仅响应顶部标题栏（「大爆炸」/「复制」那一行）起手；内容区起手由 `ContentVerticalDragBlock` 仲裁，只滚词块不带走面板；
+/// - 下滑到半屏继续下拉不会关闭（`isModalInPresentation = true`）；点击面板外部任意位置关闭；弹窗期间的键盘锁定由 RootView 通过 `onKeyboardLock` 接线。
 final class BigBangSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     /// 复制动作完成后关闭弹窗并交给外层（写剪贴板）。
     var onCopyDone: ((String) -> Void)?
@@ -147,17 +148,13 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
 
     /// 半屏高度：略低于系统 `.medium` 的 50%，给顶部露出的原文多留一点。
     private static let mediumFraction: CGFloat = 0.52
-    /// 标题栏拖动区：顶部安全区下 56pt（header 的 22 上边距 + 标题行 + 10 下边距）。
-    private static let dragZoneHeight: CGFloat = 56
-
     /// 透明弹层：盖在底层页面（root view）之上、presented sheet 之下，
     /// 接住面板外正文区域的点击（关闭弹窗、不穿透到 UITextView 呼出键盘）。
     private let shield = UIView()
     private let shieldTap = UITapGestureRecognizer()
-    /// 顶部标题栏专用的拖动切换手势（自持引用；不替换系统 sheet 手势的 delegate）
-    private var dragFilter: HeaderDragFilter?
     /// 面板内容区“拖动拦截器”：让内容区的纵向拖动留在词块滚动视图里，
     /// 不让系统 sheet 的阻尼拖动手势把整块面板带着上下滑。
+    /// 标题栏切档则直接用系统 sheet 自带 drag pan，详见下方「标题栏切档」注释。
     private var contentBlock: ContentVerticalDragBlock?
 
     init(chips: [BangChip]) {
@@ -204,7 +201,6 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         onKeyboardLock?(true)
         installWindowShieldIfNeeded()
         installContentDragBlockIfNeeded()
-        configureSystemDragPanIfNeeded()
     }
 
     override func viewDidLayoutSubviews() {
@@ -226,8 +222,8 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         onDismissed?()
     }
 
-    /// `isModalInPresentation = true` 时系统下滑手势不会直接关闭面板：
-    /// 若系统仍有位移尝试，这里把档位复位回当前值，保证「非标题栏拖动不改变窗口大小，也不关闭」。
+    /// `isModalInPresentation = true` 时，半屏继续下拉不会关闭面板，系统按原生弹簧回弹；
+    /// 这里把档位复位回当前值兜底，保证「下滑不关闭、档位不漂移」。
     func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
         guard let sheet = sheetPresentationController,
               let current = sheet.selectedDetentIdentifier else { return }
@@ -296,49 +292,14 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         return nil
     }
 
-    // MARK: - 仅顶部标题栏可拖动 sheet
+    // MARK: - 标题栏切档：交还系统原生 sheet 手势
 
-    /// 只允许顶部标题栏区域拖动 sheet：
-    /// - 不改系统 sheet 自带 drag pan 的 delegate / target / failure requirement（v2.8 闪退教训）；
-    /// - 系统 sheet 在下拉到底时的「下滑关闭」依然可用，但为了「其它地方拖不走」，把系统 sheet
-    ///   的滚动/拖拽处理限定住：内容区的滚动（`UIScrollView`）已经由 `ChipBoardView` 自己接管，
-    ///   这里给 `presentedView` 加一个只认「标题栏起手」的 pan，由它驱动档位切换
-    ///   medium ↔ large（`sheet.animateChanges`）；面板内其他区域的拖动不会被它接走，
-    ///   外层 `shield` 也挡住面板外的触摸。
-    private func configureSystemDragPanIfNeeded() {
-        guard let presented = presentationController?.presentedView else { return }
-        guard dragFilter == nil else { return }
-        let topInset = max(presented.safeAreaInsets.top, view.safeAreaInsets.top)
-        let filter = HeaderDragFilter(zoneMaxY: topInset + Self.dragZoneHeight)
-        filter.owner = self
-        filter.targetView = presented
-        presented.addGestureRecognizer(filter.pan)
-        dragFilter = filter
-    }
-
-    /// `HeaderDragFilter` 回调：拖动超过阈值按方向切换档位（上拉 → 全屏 large，下拉 → medium）。
-    fileprivate func applyHeaderDrag(_ translation: CGPoint, phase: UIGestureRecognizer.State) {
-        guard let sheet = sheetPresentationController else { return }
-        let ids = sheet.detents.map(\.identifier)
-        guard ids.count >= 2 else { return }
-        let current = sheet.selectedDetentIdentifier ?? ids[0]
-        // 仅在手势结束（松手）时按方向/位移吸附到目标档位，避免 .changed 里反复 animateChanges 抖动。
-        guard phase == .ended || phase == .cancelled else { return }
-        let target: UISheetPresentationController.Detent.Identifier
-        if translation.y < -60 {
-            target = ids.last!
-        } else if translation.y > 60 {
-            target = ids.first!
-        } else {
-            return
-        }
-        guard target != current else { return }
-        sheet.animateChanges {
-            sheet.selectedDetentIdentifier = target
-            // 把内容布局也放进同一个动画事务，让词块宽度随 sheet 外框一起过渡
-            self.view.layoutIfNeeded()
-        }
-    }
+    /// 系统 `UISheetPresentationController` 自带 drag pan 挂在 `presentedView` 上：
+    /// - 手指在标题栏起手时跟手拖动、按松手速度吸附 medium / large，动画与两侧留白/圆角插值全由系统提供；
+    /// - `ContentVerticalDragBlock` 只挂在词块区 `ChipBoardView`，拦住内容区起手拖动，
+    ///   而标题栏不在其视图树内 → 系统原生拖动手势在标题栏完全生效；
+    /// - 不改系统 drag pan 的 delegate / target / failure requirement（v2.8 闪退教训），
+    ///   也不手写 `animateChanges` 切档（避免松手硬切、丢跟手物理感）。
 
     private func configureSheet() {
         guard let sheet = sheetPresentationController else { return }
@@ -364,39 +325,6 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
         sheet.prefersGrabberVisible = false
         // 词块区滚到底不再自动撑大全屏（避免滚动过程中面板自己变高）
         sheet.prefersScrollingExpandsWhenScrolledToEdge = false
-    }
-}
-
-/// 只允许「起点在顶部标题栏带内」的纵向拖动：不碰系统 sheet 原有拖动手势的 delegate，
-/// 自己挂一个 pan 到 presentedView（只在标题栏起手时激活），松手按方向切档位（medium ↔ large）。
-final class HeaderDragFilter: NSObject, UIGestureRecognizerDelegate {
-    let zoneMaxY: CGFloat
-    weak var owner: BigBangSheetController?
-    weak var targetView: UIView?
-    let pan = UIPanGestureRecognizer()
-
-    init(zoneMaxY: CGFloat) {
-        self.zoneMaxY = zoneMaxY
-        super.init()
-        pan.addTarget(self, action: #selector(handlePan(_:)))
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = self
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === pan, let view = targetView ?? pan.view else { return false }
-        // 只允许「从标题栏带起手」的纵向拖动：
-        // - 起点必须在顶部标题栏（安全区下 56pt）；
-        // - 以纵向位移为主，拖过词块区等其它地方不接。
-        // 这样系统 sheet 本来就不响应面板内部其它区域的拖动，面板也不会被拖走。
-        let originY = pan.location(in: view).y - pan.translation(in: view).y
-        let t = pan.translation(in: view)
-        return originY >= 0 && originY <= zoneMaxY && abs(t.y) >= abs(t.x)
-    }
-
-    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-        guard let view = targetView ?? gesture.view else { return }
-        owner?.applyHeaderDrag(gesture.translation(in: view), phase: gesture.state)
     }
 }
 
@@ -626,6 +554,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         chipFrames.removeAll()
 
         pendingTopSnap = true
+        layoutWidth = -1 // 强制下一次 layoutSubviews 重排
         for chip in chips {
             let label = UILabel()
             label.text = chip.text
@@ -662,9 +591,16 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let width = bounds.width
         guard width > 1 else { return }
-        layoutWidth = width
-        lastLayoutBottomInset = bottomInset
+        // 跟手拖拽期间系统会高频触发布局；宽度与底部留白未变时跳过整屏词块重排，只刷渐隐蒙版，避免掉帧
+        if abs(width - layoutWidth) > 0.5 || abs(bottomInset - lastLayoutBottomInset) > 0.5 {
+            layoutWidth = width
+            lastLayoutBottomInset = bottomInset
+            layoutChips(width: width)
+        }
+        updateEdgeFade()
+    }
 
+    private func layoutChips(width: CGFloat) {
         var x = Self.horizontalPadding
         var y: CGFloat = 2
         var rowHeight: CGFloat = 0
@@ -703,7 +639,6 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
             let top = scrollView.contentInset.top
             scrollView.setContentOffset(CGPoint(x: 0, y: -top), animated: false)
         }
-        updateEdgeFade()
     }
 
     /// 词块区上下边缘的固定柔和渐隐（与首页 `SoftEdgeTextView` 同款做法）：

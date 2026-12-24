@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 19)`，显示名 `落纸`。
+当前版本 `3.1 (build 20)`，显示名 `落纸`。
 
 ---
 
@@ -22,7 +22,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
-7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动，其它区域不能拖动、点外部关闭；词块支持点按 toggle、划选按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
+7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、划选按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -37,7 +37,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | `MinimalTXT/Core/NoteStore.swift` | 当前页、剪贴板收录、落盘、历史 TXT（最多 10 条）、迁移 | `replaceCurrent` 是整页替换入口；`lastChangeCount` 防自收 |
 | `MinimalTXT/Editor/EditorView.swift` | `UITextView` 封装（只显示当前页）、边缘渐隐、弹窗期间键盘锁 | 见第五节踩坑；已无键盘三胶囊、**已无历史下拉、无自建遮罩** |
 | `MinimalTXT/App/RootView.swift` | 只有首页、右下角圆形悬浮大爆炸按钮（跟随键盘）、减弱动态效果 | 无历史页/转场、无文件导出 |
-| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（无横条、固定导航栏+词块边缘渐隐、词块点按/划选、`isModalInPresentation` 防下滑关闭） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
+| `MinimalTXT/UI/BigBangSheet.swift` | 大爆炸系统 sheet（原生跟手拖拽切档、无横条、固定导航栏+词块边缘渐隐、词块点按/划选、`isModalInPresentation` 防下滑关闭） | **划选/冻结滚动逻辑已固化，别改**；只改外观 |
 | `.github/workflows/build.yml` | 手动 `workflow_dispatch` 构建，`macos-26-intel`，出 `MinimalTXT-unsigned.ipa` | **打包修补步骤不可删** |
 | `docs/ARCHITECTURE.md` | 架构 + Apple 规范对照表 + 自检 | 改架构要同步更新 |
 | `README.md` | 产品说明与状态 | 版本号要同步 |
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 19`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 20`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -458,6 +458,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 整体架构检查结论：导航栏拖动 `HeaderDragFilter`（`presentedView`、起点 `topInset + 56` 内）与词块区拦截 `ContentVerticalDragBlock`（挂在 `ChipBoardView`，不含 header）作用域不重叠；划选冻结 `isScrollEnabled = false` 不影响 `contentInset` 与点按 tap；`medium` 仍 custom 0.52、`large` 内置 `.large()`，`ids.first!`/`ids.last!` 与 detents 顺序一致；闭包均 `[weak self]`、filter 代理属性均 weak，无循环引用；无已删导出功能残留。
 - 版本：3.1 build 19（两处 `CURRENT_PROJECT_VERSION=19`）。用户已明确授权三点完成后直接推送编译。
 - 构建补充（run `51367129282`）：推送与触发一次成功；等待期间遇到一次 GitHub API `HTTP 502`，且重试脚本误用 `status` 作变量名（zsh 中 `status` 是 `$?` 的只读别名）导致重试循环直接退出。教训：**zsh 下后台 watch 脚本状态变量禁用 `status` 命名（改用 `run_state`）**，502 后按 `gh run view` 查到的真实状态继续 watch 即可，不要重推构建。
+### 54. v3.1 build 20：按 HIG Sheets / Detents 把切档交还系统原生拖拽（不再手写动画）
+- 用户贴来 Apple HIG Sheets/Detents 规范与「优化大爆炸弹出 UI、跟手拖拽、系统级 spring、不要生硬切换」的诉求。核心可落地项：**原生跟手拖拽 + 速度吸附 + 不覆写系统 spring**。
+- 根因：build 14 加的 `HeaderDragFilter` 在 `presentedView` 上另挂一个 pan，只在 `.ended` 按 `translation.y > 60` 调一次 `sheet.animateChanges { selectedDetentIdentifier = ... }` —— 无跟手、无速度、无连续圆角/宽度插值，且与系统 sheet 自带 drag pan 在同一视图竞争。build 16 起 `ContentVerticalDragBlock`（挂在 `ChipBoardView`）已压住内容区起手的系统拖动，标题栏起手的系统拖动因此可安全启用。
+- 修法：删除 `HeaderDragFilter` / `applyHeaderDrag` / `configureSystemDragPanIfNeeded` / `dragZoneHeight`，标题栏切档完全交还系统 `UISheetPresentationController` 自带 drag pan；不改系统手势的 delegate/target/failure requirement（v2.8 闪退教训）；保留 `isModalInPresentation = true` + `presentationControllerDidAttemptToDismiss` 兜底（下滑不关闭、系统弹簧回弹）。顺手给 `ChipBoardView.layoutSubviews` 加宽度/底部留白守卫并拆出 `layoutChips(width:)`，`rebuildChipViews` 时置 `layoutWidth = -1` 强制重排，避免跟手拖拽期间每帧重排所有词块掉帧。
+- **刻意不采纳通用提示词里的三项**（与用户已确认需求冲突，别改回去）：
+  - `presentationDragIndicator(.visible)` → 用户参考 TxtEdit/「文件」App 明确不要顶部横条，`prefersGrabberVisible = false`；
+  - `interactiveDismissDisabled(false)` / 下滑关闭 → 用户明确「下滑不关闭、点弹窗外部关闭」，保持 `isModalInPresentation = true` + 透明 shield；
+  - `presentationDetents([.medium, .large])` 的精确 50% medium → 保持 custom `0.52 * maximumDetentValue` + 内置 `.large()`（半屏略低给原文多留空间，全屏由系统连续插值两侧留白与圆角）。半屏不变暗、全屏变暗（`largestUndimmedDetentIdentifier = medium`）也沿用已确认观感。
+- 版本：3.1 build 20（两处 `CURRENT_PROJECT_VERSION=20`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 风险/真机确认点：系统 sheet 自带 drag pan 在标题栏起手能否仅凭 `ContentVerticalDragBlock` 就与内容区拖动正确分工（若内容区仍能带动面板，优先检查拦截器的 `shouldBeRequiredToFailBy` 而非恢复自定义 pan）；半屏继续下拉是否被系统原生弹簧弹回且不关闭。
 
 ## 六、新的提问给轮转后的自己
 
