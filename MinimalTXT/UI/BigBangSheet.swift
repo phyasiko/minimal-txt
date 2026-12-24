@@ -276,6 +276,7 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
               let board = findChipBoard(in: view)
         else { return }
         let block = ContentVerticalDragBlock()
+        block.board = board
         block.allowedScrollPan = board.scrollPanGesture
         block.allowedSelectPan = board.selectPanGesture
         block.allowedTap = board.tapGestureRecognizer
@@ -328,17 +329,17 @@ final class BigBangSheetController: UIViewController, UIAdaptivePresentationCont
     }
 }
 
-/// 词块区的「纵向拖动拦截器」：挂在词块滚动视图上。
-/// 它在纵向拖动时进入 began 状态，本身不做任何位移，只靠手势仲裁把系统 sheet 自带的
-/// 阻尼拖动「压掉」（拦截器优先识别、系统拖动手势不得与之并发），同时用
-/// `shouldRecognizeSimultaneouslyWith` 放行词块滚动视图自己的 pan 与横向划选 pan：
-/// - 纵向拖 = 词块滚动/到顶回弹（仍然滚动，但不再把面板拖下去）；
-/// - 横向拖 = 划选（原样工作）；
-/// - 点按 = toggle（原样工作）。
-/// 注意：不改系统 sheet drag pan 的 delegate / target / failure requirement（v2.8 闪退教训）。
+/// 词块区的「起手守卫」：挂在 `ChipBoardView` 上，本身不做任何位移。
+/// 只靠手势仲裁压掉系统 sheet 自带的 drag pan，让**从词块起手的任意方向滑动**都进入划选：
+/// - `gestureRecognizerShouldBegin` 还原起手点，只有落在词块上才启动（横/纵/斜不限）；
+/// - 起手在空白处或标题栏时不启动 → 系统原生跟手拖拽与弹簧感完全保留；
+/// - `shouldRecognizeSimultaneouslyWith` 放行词块自己的滚动 pan / 划选 pan / 点按 tap；
+/// - 不替换系统 sheet drag pan 的 delegate / target，只让外部 pan 等本守卫失败（v2.8 闪退教训）。
 final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
     let pan = UIPanGestureRecognizer()
-    /// 放行并发的手势：词块滚动视图自己的 `panGestureRecognizer`，以及横向划选用的 pan。
+    /// 供起手点命中判定（不影响白名单手势）
+    weak var board: ChipBoardView?
+    /// 放行并发的手势：词块滚动视图自己的 `panGestureRecognizer`，以及划选用的 pan。
     weak var allowedScrollPan: UIGestureRecognizer?
     weak var allowedSelectPan: UIGestureRecognizer?
     /// 点按手势：tap 本身与 pan 不冲突，但保守起见一并放行。
@@ -353,33 +354,32 @@ final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
         pan.delegate = self
     }
 
-    /// 挂到词块滚动视图上：起手位置天然是词块内容区，不会碰到标题栏与「复制」按钮。
+    /// 挂到 `ChipBoardView` 上：起手位置天然是词块内容区，不会碰到标题栏与「复制」按钮。
     func attach(to view: UIView) {
         view.addGestureRecognizer(pan)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === pan, let view = pan.view else { return false }
+        guard gestureRecognizer === pan, let view = pan.view, let board else { return false }
+        let loc = pan.location(in: view)
         let t = pan.translation(in: view)
-        // 纵向为主才拦截；横向留给划选/点按。
-        return abs(t.y) >= abs(t.x)
+        let origin = CGPoint(x: loc.x - t.x, y: loc.y - t.y)
+        // 仅「起手点落在词块上」才启用守卫（不限方向）：压住系统 sheet 拖动，让任意方向滑动都进划选。
+        // 空白处 / 标题栏起手不启用，系统原生跟手拖拽照常。
+        return board.isOnChip(at: origin)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 只放行词块区自己的手势：
-        // - scrollView 的 pan：纵向滚动/回弹照常；
-        // - 横向划选的 select pan：横向划选照常（它不参与纵向拖动，不会带走面板）。
-        // 系统 sheet 的拖动手势不并发 → 被拦截器压制，面板不会被词块区拖动带走。
+        // 只放行词块区自己的手势（滚动 pan / 划选 pan / 点按），系统 sheet 拖动不并发。
         if let allowed = allowedScrollPan, otherGestureRecognizer === allowed { return true }
         if let select = allowedSelectPan, otherGestureRecognizer === select { return true }
         if let tap = allowedTap, otherGestureRecognizer === tap { return true }
         return false
     }
 
-    /// 让「外部的」pan（尤其是系统 sheet 的拖动 pan）必须等拦截器失败后才能开始：
-    /// 拦截器进入 began 后，系统拖动 pan 就不会启动 → 面板不会被内容区拖动带走。
-    /// 白名单内的词块手势（滚动 pan / 划选 pan / 点按）不受影响。
+    /// 让「外部的」pan（尤其是系统 sheet 的拖动 pan）必须等本守卫失败后才能开始：
+    /// 守卫只在词块起手时进入 began → 仅此时系统拖动被压掉；其余情况守卫立刻失败，系统拖动不受影响。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return false }
@@ -388,8 +388,7 @@ final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
             || otherGestureRecognizer === allowedTap {
             return false
         }
-        // 只约束「不在词块滚动视图上的 pan」（系统 sheet 的拖动手势挂在容器/呈现视图上，
-        // 或挂在被拖动视图上）；同一视图上的手势不管，避免和滚动视图自己的 pan 互相卡死。
+        // 只约束「不在同一视图上的 pan」，同视图手势不管，避免与滚动视图自己的 pan 互相卡死。
         guard otherGestureRecognizer is UIPanGestureRecognizer,
               otherGestureRecognizer !== pan,
               otherGestureRecognizer.view !== pan.view
@@ -408,8 +407,9 @@ final class ContentVerticalDragBlock: NSObject, UIGestureRecognizerDelegate {
 ///   - 起手已选 → 取消模式：路径内全部设为未选中；未选中的词保持未选。
 ///   指尖缩回/往回划时路径变短，扩进去的词按同一模式恢复 baseline（回划可取消）。
 ///   即「不是互斥翻转，而是看最开始点的那一个是选中还是未选中」。
-/// - `gestureRecognizerShouldBegin` 按位移方向分工：横向划 = 选词，纵向划 = 滚动。
-///   划选开始后冻结 `scrollView.isScrollEnabled = false`，结束后恢复，避免边选边滚。
+/// - 起手点落在词块上 → 横/纵/斜任意方向都优先进入划选，开始后冻结
+///   `scrollView.isScrollEnabled = false`，结束后恢复，避免边选边滚、也不被系统 sheet 抢走；
+///   起手在空白处 → 不进划选，交给滚动 / 系统 sheet 原生拖动。
 /// - 注：用户要求「划动取消选中、点按取消选中」为 v3.1 build 14 新增，代码已按新语义重写。
 final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     private let scrollView = UIScrollView()
@@ -500,6 +500,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         scrollView.delegate = self
         addSubview(scrollView)
 
+        contentView.backgroundColor = .clear
         scrollView.addSubview(contentView)
 
         // 只约束滚动容器自身；内容用 frame + contentSize 手动布局。
@@ -576,13 +577,36 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// 未选中词块的固定不透明背景色（按深浅外观预先写死 RGB，不用动态系统色）。
+    /// `secondarySystemFill` 是动态色且带透明度：sheet 在 medium ↔ large 插值时会改变
+    /// trait / 材质层级，导致「灰 → 白 → 灰」突变；固定不透明色在插值全程保持稳定。
+    private static func chipBackground(for style: UIUserInterfaceStyle) -> UIColor {
+        switch style {
+        case .dark:
+            return UIColor(red: 0.220, green: 0.220, blue: 0.235, alpha: 1)
+        default:
+            return UIColor(red: 0.914, green: 0.914, blue: 0.922, alpha: 1)
+        }
+    }
+
     private func applyStyle(_ chip: BangChip) {
         guard let label = chipViews[chip.id] else { return }
         let on = picked.contains(chip.id)
         label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)
+        // 同样把 tintColor 预解析成非动态色，避免 detent 插值时选中态也跟着重解析
+        let selectedBG = UIColor.tintColor.resolvedColor(with: traitCollection)
         label.backgroundColor = on
-            ? UIColor.tintColor
-            : (chip.isPunctuation ? .clear : .secondarySystemFill)
+            ? selectedBG
+            : (chip.isPunctuation ? .clear : Self.chipBackground(for: traitCollection.userInterfaceStyle))
+    }
+
+    /// 仅在系统深浅外观 / 对比度真正变化时刷新预解析颜色；sheet 切档引起的材质变化不会触发重解析
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle
+            || previousTraitCollection?.accessibilityContrast != traitCollection.accessibilityContrast {
+            applyPickedStyles()
+        }
     }
 
     // MARK: - 布局（FlowLayout）
@@ -665,7 +689,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
         switch gesture.state {
         case .began:
-            // 先记 anchor：可能只是纵向滚动的手指（方向由 gestureRecognizerShouldBegin 把关），
+            // 先记 anchor：只有起手落在词块上才会走到这里（由 gestureRecognizerShouldBegin 把关），
             // 位移没到 6pt 前不写 picked，避免误选/误取消。
             anchorID = chipID(at: point)
             pickedBeforeDrag = picked
@@ -744,6 +768,15 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// 起手点是否落在词块上（board 坐标系，2pt 容差）；用于手势分工：
+    /// 词块起手 → 任意方向划选；空白处起手 → 滚动 / 系统 sheet 原生拖动。
+    /// 与 `chipID(at:)` 不同，这里不做 6pt 最近邻扩张，让空白处更容易触发滚动/切档。
+    func isOnChip(at pointInBoard: CGPoint) -> Bool {
+        let point = CGPoint(x: pointInBoard.x + scrollView.contentOffset.x,
+                            y: pointInBoard.y + scrollView.contentOffset.y)
+        return chipFrames.values.contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+    }
+
     /// 点/划到哪个词：按词块 frame 命中；留 2pt 容差，避免词与词之间的缝漏判
     private func chipID(at point: CGPoint) -> Int? {
         var best: (id: Int, distance: CGFloat)?
@@ -766,7 +799,7 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // select（划选）与 scrollView 的滚动可以并发：横向划 = 选词，纵向划 = 滚动。
+        // select（划选）与 scrollView 的滚动并发；select 一起手就冻结 isScrollEnabled，滚动自然让位。
         // 其余（尤其 scrollView.pan 与系统 sheet 的拖动 pan）不并发。
         let a = gestureRecognizer
         let b = otherGestureRecognizer
@@ -778,17 +811,15 @@ final class ChipBoardView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 只有 UIPanGestureRecognizer 才有 translation(in:)；先安全转换再判位移方向
+        // 只有 UIPanGestureRecognizer 才有 translation(in:)；先安全转换再还原起手点
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let loc = pan.location(in: self)
         let t = pan.translation(in: self)
+        let origin = CGPoint(x: loc.x - t.x, y: loc.y - t.y)
 
         if gestureRecognizer === selectGesture {
-            // 划选：横向位移 >= 纵向才启动，纵向留给滚动/收面板
-            return abs(t.x) >= abs(t.y)
-        }
-        if gestureRecognizer === scrollView.panGestureRecognizer {
-            // 滚动：纵向位移 > 横向才滚；横向划选交给 selectGesture
-            return abs(t.y) > abs(t.x)
+            // 词块起手 → 任意方向（横/纵/斜）都优先进入划选，不再限横向为主
+            return isOnChip(at: origin)
         }
         return true
     }

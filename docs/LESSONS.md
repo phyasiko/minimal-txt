@@ -10,7 +10,7 @@
 
 「落纸」是一个极简 iOS 文本 App：打开即读剪贴板、整页替换、无按钮无导航栏；界面只保留首页，历史改为 App 文件夹里的 TXT 文件（最多 10 条）。大爆炸划选逻辑已固化，不要随意改动。
 GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com.phyasiko.minimaltxt`；
-当前版本 `3.1 (build 20)`，显示名 `落纸`。
+当前版本 `3.1 (build 21)`，显示名 `落纸`。
 
 ---
 
@@ -22,7 +22,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 4. **规范**：以 Apple 官方设计与交互规范为准，做修改前先对照官方依据。
 5. **交付方式**：只有成员明确说「推送/编译/构建」才 push 并触发 Actions；同批改动一次 commit、一次 push、一次构建。
 6. **沟通风格**：用户要求「少废话、不要浪费多余 token」；问问题时只回「好」，让他指示再思考。
-7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、划选按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
+7. **大爆炸弹窗期间**：点面板外正文不能呼出键盘（锁定编辑器输入/选区，点外部直接关闭弹窗）；只有顶部标题栏（「大爆炸」/「复制」那一行）可拖动（交还系统原生 sheet 手势），其它区域不能拖动、点外部关闭；词块支持点按 toggle、词块起手任意方向划选（build 21）、按起手词状态决定添加/取消并支持回划恢复（build 17 起）。
 
 > 注：用户曾说「账号这个软件名字也要升级了」，实际按**软件显示名**升级为「落纸」处理，未改任何账号字段；若再提「账号」另指，需先确认。
 
@@ -47,7 +47,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 
 ## 四、关键事实（别再搞错）
 
-- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 20`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
+- **版本**：`MARKETING_VERSION = 3.1`，`CURRENT_PROJECT_VERSION = 21`（Debug/Release 两处都要改，`project.pbxproj` 里 grep 确认两处都变）。
 - **部署目标**：`IPHONEOS_DEPLOYMENT_TARGET = 17.0`，`SWIFT_VERSION = 5.0`（不是 Swift 6，无严格并发检查）；用户真机是 **iOS 26**。
 - **构建**：GitHub Actions 只有手动触发；`workflow_dispatch`；runner `macos-26-intel`；产物名 `MinimalTXT-unsigned-ipa`（未签名）。Archive 步骤必须带 `CODE_SIGNING_ALLOWED=NO` 等参数，打包修补步骤不可删。
 - **认证**：项目资产（网盘 `tdrive`，`ICLKbuSEDZFD`）里找 `github_pat`（目前 `WBDMTKotYuJl`，另有旧一份 `eQbGMiyGTrKJ`），用 tdrive 下载接口拿临时 URL → `curl` 到 600 权限临时文件 `/tmp/.ghpat_jf9` → `GH_TOKEN=$(tr -d '\r\n' < 文件)`，同一条命令里 `export GH_TOKEN` 后执行 `gh`/`git`，**用完立即 `rm`**。验身份 `gh api user` 期望 `login=phyasiko` / `id=67096561`。**绝不打印、不落仓库、不进日志、不用 `set -x`**。
@@ -470,6 +470,16 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 版本：3.1 build 20（两处 `CURRENT_PROJECT_VERSION=20`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 风险/真机确认点：系统 sheet 自带 drag pan 在标题栏起手能否仅凭 `ContentVerticalDragBlock` 就与内容区拖动正确分工（若内容区仍能带动面板，优先检查拦截器的 `shouldBeRequiredToFailBy` 而非恢复自定义 pan）；半屏继续下拉是否被系统原生弹簧弹回且不关闭。
 - 构建补充（run `51518336847`）：用户说「编译」后一次 push（含 `9f466bf` 文档提交）+ 一次 workflow 触发，构建 1m27s 一次成功，无编译错误；产物校验如上。
+### 55. v3.1 build 21：词块起手任意方向划选 + 固定词块背景消除切档闪烁
+- 问题 1（词块点击后往下滑却拖动了弹窗）：`select` pan 仍限 `abs(t.x) >= abs(t.y)` 才 begin，`ContentVerticalDragBlock` 也只在 `abs(t.y) >= abs(t.x)` 时启动。词块上起手横向/斜向后转纵向时守卫直接失败，外部 pan 的 failure requirement 解除 → 系统 sheet drag pan 抢走手势，进入 detent 拖动而非划选。
+- 修法（最小改动，不动系统 pan 的 delegate）：
+  - 新增 `ChipBoardView.isOnChip(at pointInBoard:)`：用 `point + scrollView.contentOffset` 还原 `contentView` 坐标，检查 `chipFrames` 2pt 容差；不做 `chipID(at:)` 的 6pt 最近邻扩张，让「明确在空白处起手」更容易触发滚动/切档。
+  - `ChipBoardView.gestureRecognizerShouldBegin` 只管 `selectGesture`，用 `origin = location - translation` 还原起手点 → `isOnChip(at: origin)` 即 begin，不限横/纵/斜；起手后 `handleSelect(.began)` 冻结 `scrollView.isScrollEnabled = false`，滚动自然让位，结束恢复。**没有**给 `scrollView.panGestureRecognizer.delegate` 赋值（B12 红线）。
+  - `ContentVerticalDragBlock` 保留类与 `shouldBeRequiredToFailBy` 的已验证仲裁方式，但 `gestureRecognizerShouldBegin` 改为「还原起手点 + `board.isOnChip(at:)`」且不限方向；只在词块起手的触摸上压住系统 sheet pan，空白处/标题栏起手立刻失败 → 系统原生跟手与弹簧感完全保留。
+- 问题 2（medium↔large 插值时词块背景「灰→白→灰」闪烁）：未选中背景用了动态色 `UIColor.secondarySystemFill`（带透明度且随 trait/elevation 解析），sheet 切档插值改变材质/层级时重新解析导致突变。
+- 修法：`ChipBoardView.chipBackground(for:)` 按 `userInterfaceStyle` 返回固定不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）；选中态改用 `UIColor.tintColor.resolvedColor(with: traitCollection)` 预解析成非动态色；`traitCollectionDidChange` 仅在 `userInterfaceStyle` 或 `accessibilityContrast` 真正变化时 `applyPickedStyles()`；显式设 `contentView.backgroundColor = .clear`（`hosting`/`ChipBoardView`/`scrollView` 原本已 `.clear`）。
+- 版本：3.1 build 21（两处 `CURRENT_PROJECT_VERSION=21`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：① 词块起手向下/斜向滑动能否稳定划选且不带动面板；② 空白处起手能否滚动词块/切档；③ medium↔large 全过程中词块背景是否无闪变；④ 深浅外观切换时颜色是否随之更新。
 
 ## 六、新的提问给轮转后的自己
 

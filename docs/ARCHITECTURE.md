@@ -1,6 +1,6 @@
-# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 20）
+# 架构与自检（M0 · Apple 规范校准版 · v3.1 build 21）
 
-> 显示名「落纸」，版本 3.1（build 20）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
+> 显示名「落纸」，版本 3.1（build 21）；Bundle 标识仍为 `com.phyasiko.minimaltxt`，工程名 MinimalTXT 保留以免牵动 pbxproj/工作流路径。
 
 ## 1. 模块图
 
@@ -89,7 +89,7 @@ MinimalTXTApp
   - 手势分工：横向划 = 选词（自加 `UIPanGestureRecognizer`，`translation` 方向判定），纵向划 = 滚动（`UIScrollView`），滚到底后由系统 sheet 接管收缩；**划选代码（`handleSelect` / `chipID` / 手势委托 / 划选时 `isScrollEnabled = false` 冻结滚动）已固化，不要改**；
   - 复制后 `onCopyDone` 写剪贴板并 `dismiss`，`presentationControllerDidDismiss` / `onDismissed` 清理 `bangController`（delegate 在 `viewDidAppear` 挂载）。
   - v3.1 build 14：弹窗展示期间 `onKeyboardLock(true)` → `NoteStore.isKeyboardLocked` → `EditorView` 令正文 `resignFirstResponder / isEditable=false / isSelectable=false`（并拦 `textViewShouldBeginEditing` / `shouldChangeTextIn`），关闭时恢复；`presentingViewController.view` 上加透明 shield 接住面板外点击（tap 关闭弹窗、不穿透正文）；去掉外层 `UIGestureRecognizerDelegate` 遗留；
-  - 仅标题栏拖动（build 14 引入，build 20 简化）：最初在 `presentedView` 自加 `HeaderDragFilter` 松手切档；build 16 加上内容区拦截器后，build 20 删除该自定义 pan，标题栏起手的跟手拖拽与速度吸附全部交还系统 sheet 自带 drag pan（系统弹簧，不覆写动画曲线）；
+  - 仅标题栏/空白处拖动（build 14 引入，build 20/21 演进）：最初在 `presentedView` 自加 `HeaderDragFilter` 松手切档；build 20 删除该自定义 pan，标题栏起手的跟手拖拽与速度吸附全部交还系统 sheet 自带 drag pan；build 21 把 `ContentVerticalDragBlock` 收紧为「词块起手守卫」（起手命中词块才启动，不限方向），词块上任意方向滑动均进划选、空白处与标题栏仍走系统原生拖动；
   - 画选取消：`.began` 记录 `pickedBeforeDrag`（基线）；`.changed` 路径 `anchor..当前词` 与 baseline 做 XOR（`appliedRange` 去重），指尖回缩/路径变短自动撤销；位移 < 6pt 视为点按：toggle 该词。
   - v3.1 build 15：删除键盘上方三胶囊工具栏（`KeyboardBar.swift`）、`FolderSaver.swift`、`fileExporter` / `ExportDocument` 整套保存文件导出功能；首页改为右下角圆形悬浮「大爆炸」按钮（`glassEffect(.regular.interactive(), in: .circle)`，iOS 26 以下用 `ultraThinMaterial` 圆底 + 细描边），用 `KeyboardInsetObserver` 监听 `keyboardWillChangeFrame` 计算「键盘插入高度 − 底部安全区」并随键盘上移/收起回位；`BigBangSheetController` 设 `isModalInPresentation = true` 禁止下滑关闭，`presentationControllerDidAttemptToDismiss` 里把档位复位；`ChipBoardView.scrollView.alwaysBounceVertical = true` 让滚到顶的下拉由滚动视图自己回弹；点按用独立 `UITapGestureRecognizer`（`scrollView` 上）按 `chipID(at:)` 命中后 toggle `picked` 并 `onSetPicked`；`handleSelect` 的 `.changed` 先本地写 `picked = target` 再回调，`.ended` 只收尾不 toggle。
 
@@ -101,6 +101,7 @@ MinimalTXTApp
   - v3.1 build 18：`ChipBoardView.updateEdgeFade()` 改为固定柔和渐隐（`CAGradientLayer` mask，`topStop = 14/height`、`bottomStop = 1 - 22/height`），不再按 `contentSize`/`contentOffset` 判断「是否可滚」来收起（修复内容不足一屏时上滑失去边缘模糊过渡的问题）。
   - v3.1 build 19：①「大爆炸 / 复制」标题栏作为固定导航栏独立在 `ChipBoardView` 之外（渐隐 mask 只挂在 `ChipBoardView.layer`，标题栏永不参与渐隐）；词块滚动区加固定过渡留白 `contentInset.top = 16` / `bottom = 22`（`topFadeHeight`/`bottomFadeHeight` 同时作为渐隐带高度），`pendingTopSnap` 在首次布局/重建词块时把 `contentOffset.y` 对齐到 `-contentInset.top`，首行默认排在渐隐带下方，上滑进入渐隐带才淡出；细滚动条回调把 `contentOffset` 折算掉顶部留白、总高含上下 contentInset。②最大档位 `large` 由 custom `maximumDetentValue` 改为系统内置 `UISheetPresentationController.Detent.large()`，让系统对高度、两侧宽度边距（拉大时两侧空隙收拢）和圆角做同一套连续插值；`applyHeaderDrag` 在 `sheet.animateChanges` 内同时 `self.view.layoutIfNeeded()`，内容与外框同事务过渡。
   - v3.1 build 20（HIG Sheets/Detents 原生化）：删除 `HeaderDragFilter` 与其 `animateChanges` 松手硬切，标题栏切档直接使用系统 sheet 自带 drag pan（跟手、速度吸附、原生 spring，不手写动画/不覆写系统 spring）；保留 `ContentVerticalDragBlock` 拦截词块区起手拖动、`isModalInPresentation = true` 禁止下滑关闭、`prefersGrabberVisible = false` 无横条、`largestUndimmedDetentIdentifier = medium` 半屏不变暗全屏变暗；`ChipBoardView.layoutSubviews` 加宽度/底部留白守卫（`layoutChips` 拆分），避免跟手拖拽期间高频布局重排所有词块掉帧。
+  - v3.1 build 21：`ChipBoardView.isOnChip(at:)`（还原起手点 + 2pt 容差）成为手势分工唯一判据；`select` pan 不限横向、词块起手任意方向都进划选并冻结 `scrollView.isScrollEnabled`；`ContentVerticalDragBlock` 仅在起手命中词块时启用（不限方向）以压住系统 sheet pan，起手在空白处/标题栏时不启用、系统原生跟手与弹簧完全保留；不覆盖 `scrollView.panGestureRecognizer.delegate`；未选中词块背景从动态 `secondarySystemFill` 改为按 `userInterfaceStyle` 的固定不透明 RGB，选中态用 `UIColor.tintColor.resolvedColor(with:)` 预解析，配合 `traitCollectionDidChange` 仅在深浅/对比度真正变化时刷新；`hosting/view/contentView` 全部显式 `.clear`，杜绝 detent 插值期间动态色/材质重解析导致的「灰→白→灰」闪烁。
 ## 8. 自检：容易出错的地方
 
 | 风险点 | 处理 |
