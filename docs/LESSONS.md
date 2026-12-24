@@ -315,7 +315,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 | B11 | **SwiftUI struct 里不能 `[weak self]`** | `View` 是 struct，`weak` 只能用于 class / 类约束协议；回调改成捕获类成员（如 `store`）或不用 weak，别对着 `self` 写 `[weak self]` | `RootView` 的 `controller.onCopyDone = { [weak self] ... }` → `'weak' may only be applied to class and class-bound protocol types, not 'RootView'` |
 | B12 | **不要覆盖 `UIScrollView.panGestureRecognizer.delegate`，也不要对系统 sheet 的 pan 造 failure requirement** | UIScrollView 在系统 sheet 里的 pan delegate 由 UIKit 管理；改成自己的对象 + `shouldBeRequiredToFailBy` 返回 true 会与 sheet 的 pan 形成冲突 → 运行时闪退（v2.8 用户点大爆炸即闪退）。纵向滚不动要查自己的 contentSize，不要动系统手势 | v2.8 崩溃，v2.9 回退 |
 | B13 | **`UIScrollView` 用 `contentLayoutGuide` 约束子视图时，内容高度必须由 Auto Layout 能算出** | 子视图若是手动 frame（label 没有约束），contentView 高度被算成 0 → `contentSize` 被重置成 0 → 滚不动。要么全约束，要么全手动：给 scrollView 只约束四边，`contentView.frame` 与 `contentSize` 在 `layoutSubviews` 里设 | 大爆炸词块区 v2.7「上下滑不动」的根因 |
-| B14 | **iOS 26 sheet 里 `UILabel.backgroundColor` 的动态色在 medium 档会被重解析成 `.label`** | 需要稳定的自定义背景（如词块底色）时，不设 `UIView.backgroundColor` 动态色，直接写 `label.layer.backgroundColor` 固定不透明 CGColor，深浅两套靠 `userInterfaceStyle` + `traitCollectionDidChange` 切换；`layoutSubviews` 可兜底校准 | 第 57 / 58 条，build 23 黑底黑字 / 白底白字 |
+| B14 | **不要在 iOS 26 sheet 里自定义颜色对抗系统材质解析** | 词块/标签一律用系统语义色（`secondarySystemFill` / `.label` / `.secondaryLabel` / `tintColor`）+ `UILabel`：固定 RGB、动态 provider、固定 CGColor、自绘 UIView 均无法保证 medium 档不反色，且越改越偏离系统弹窗观感；按第 59 条以「当作一个系统弹窗」为准 | 第 55 / 57 / 58 / 59 条，build 21～24 连续翻车 |
 
 ### C. 逻辑层必查（不是编译错，但会被用户打回）
 
@@ -483,7 +483,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法：`ChipBoardView.chipBackground(for:)` 按 `userInterfaceStyle` 返回固定不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）；选中态改用 `UIColor.tintColor.resolvedColor(with: traitCollection)` 预解析成非动态色；`traitCollectionDidChange` 仅在 `userInterfaceStyle` 或 `accessibilityContrast` 真正变化时 `applyPickedStyles()`；显式设 `contentView.backgroundColor = .clear`（`hosting`/`ChipBoardView`/`scrollView` 原本已 `.clear`）。
 - 版本：3.1 build 21（两处 `CURRENT_PROJECT_VERSION=21`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：① 词块起手向下/斜向滑动能否稳定划选且不带动面板；② 空白处起手能否滚动词块/切档；③ medium↔large 全过程中词块背景是否无闪变；④ 深浅外观切换时颜色是否随之更新。
-- **后续修正（build 23）**：固定不透明 RGB 在深色外观真机翻车（词块白底、文字不可见），见第 57 条；本条的手势部分保留，颜色部分已被 build 23 取代。
+- **后续修正（build 23）**：固定不透明 RGB 在深色外观真机翻车（词块白底、文字不可见），见第 57 条；本条的手势部分保留，颜色部分经 build 23/24 后于 build 25 全面回归系统语义色（第 59 条）。
 ### 56. v3.1 build 22：App 进后台 / 关闭时大爆炸弹窗自动关闭
 - 需求：App 到后台之后或者关闭之后，大爆炸弹窗自动关闭（回前台不要残留）。
 - 接线：`RootView` 已监听 `@Environment(\.scenePhase)` 并持有 `@State bangController`。在 `.background` 分支先置 `bangController = nil`（让右下角按钮立即恢复，且避免 dismiss completion 回调误清新的控制器），再调 `controller.dismissForAppBackground()`。
@@ -499,7 +499,7 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
 - 修法（最小改动，只动 `applyStyle`）：
   - 恢复原文字与选中态处理：`label.textColor = on ? .white : (chip.isPunctuation ? .secondaryLabel : .label)`、`on ? UIColor.tintColor : ...`；删掉 `traitCollectionDidChange`、`chipBackground(for:)`、`resolvedColor` 预解析。
   - 未选中背景改为 `static let chipFill = UIColor { traits in ... }` 动态 provider：**只依赖 `traits.userInterfaceStyle`** 返回不透明 RGB（浅 `#E9E9EB` / 深 `#38383C`）。它是动态色，会随系统深浅外观自动重新解析（不会像 build 21 卡在固定浅色）；同时不依赖 sheet detent 插值时的 `userInterfaceLevel`/材质/变暗等 trait，也不透明，因此 medium ↔ large 过程中不会「灰→白→灰」闪烁。
-- 教训：**动态色 provider 在 iOS 26 sheet medium 档仍会翻车（见第 58 条）**，本条的「只依赖 userInterfaceStyle 的动态 provider 即可稳定」结论已被 build 24 真机四图证伪；颜色稳定性必须靠固定 CGColor 写 `layer.backgroundColor`。手势部分（build 21）与后台关弹窗（build 22）未动。
+- 教训：**动态色 provider 在 iOS 26 sheet medium 档仍会翻车（见第 58 条）**，本条的「只依赖 userInterfaceStyle 的动态 provider 即可稳定」结论已被 build 24 真机四图证伪，随后固定 CGColor 与自绘也失败；最终在 build 25 回归系统语义色（第 59 条）。手势部分（build 21）与后台关弹窗（build 22）未动。
 - 版本：3.1 build 23（两处 `CURRENT_PROJECT_VERSION=23`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：浅色与深色外观下词块文字/背景对比清晰；medium ↔ large 拖动过程中词块背景无闪变。
 - 构建补充（run `51521832760`）：用户说「编译」后一次 push（`7a95bfb..6d9c18b`）+ 一次 workflow 触发，构建 2m31s 一次成功；`gh run watch` 中途遇到一次 API 502，按带重试的 watch 继续等待至成功，未重推或重复触发。
@@ -516,11 +516,23 @@ GitHub 仓库：`phyasiko/minimal-txt`；工程名 `MinimalTXT`；Bundle ID `com
   - `resolvedInterfaceStyle` 取 `traitCollection.userInterfaceStyle`，`.unspecified` 时退回 `window?.traitCollection` / `UIScreen.main.traitCollection`。
   - `traitCollectionDidChange` 仅在 `userInterfaceStyle` 变化时 `applyPickedStyles()`；`layoutSubviews` 末调 `syncChipLayerColorsIfNeeded()` 做兜底校准（拖动/布局期间若有外部改写立即补回），且只在 CGColor 不等时赋值，不增加 flicker。
   - 文字与选中态仍保持原系统动态语义色（`.white` / `.secondaryLabel` / `.label`），遵守用户「恢复原来的文字处理方式」。
-- 教训：**iOS 26 sheet 里要稳定的自定义背景色，不要交给 `UIView.backgroundColor` 动态色，直接给 `layer.backgroundColor` 写固定 CGColor**；深浅自适应用「按 `userInterfaceStyle` 选两套 CGColor + `traitCollectionDidChange` 刷新」实现，既跟系统外观又不被 sheet 材质插值/重解析改写。第 55、57 条的颜色方案均已被本条取代，手势部分不变。
+- 真机结果（build 24，用户「依旧是这样的」+ 截图）：深色 medium 词块仍是 `(244,244,244)`（93,855 像素，与标题 `.label` 完全一致），文字不可见；而 build 24 写入的是固定 CGColor `#38383C` / `#E9E9EB`，两者都不是 `(244,244,244)`。说明 medium 档对 `UILabel` 背景的覆盖连 `layer.backgroundColor` 固定 CGColor 都绕不开。
+- 教训（后被 build 25 最终取代）：**别再自定义颜色试图绕开 iOS 26 sheet 的材质/颜色解析**；固定 RGB、动态 provider、固定 CGColor、自绘 `BangChipView` 四代方案均告失败，最终按用户指示全面回归系统语义色（第 59 条）。手势部分不变。
 - 版本：3.1 build 24（两处 `CURRENT_PROJECT_VERSION=24`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
 - 真机确认点：深色/浅色下 large 与 medium 词块文字与背景对比一致（深灰底白字 / 浅灰底黑字）；从 medium 拉到 large 再拉回、以及拖动中途，词块背景全程不闪不变；选中态仍为系统蓝；系统深浅外观切换时词块背景随之更新。
 - 构建补充（run `51523668290`）：自检 A/B/C 通过后一次 push（`6d9c18b..35b5cc5`，含 build 23 文档提交与 build 24 修复）+ 一次 workflow 触发，构建 1m55s 一次成功（Archive/打包/校验/上传全绿）；产物 `/workspace/落纸-v3.1-build24-unsigned.ipa` 959,043 字节，SHA256 `fa034f7193f723c415d92e194f43fc803352794771de4faf43833d2eab6dbedf`，`unzip -t` 无错，`CFBundleShortVersionString=3.1` / `CFBundleVersion=24` / 显示名「落纸」/ `com.phyasiko.minimaltxt` / arm64 `cffaedfe` / `dict.txt` 1,787,593 字节。
 - 本次自检表外踩坑（非构建失败，不重推）：① 后台 `gh run watch` 命令必须自带 PAT（`GH_TOKEN` 只在上一命令子 shell 内存里，不落盘），否则 20 次重试全是 rc=4 要求 `gh auth login`；② `gh run view --json` 没有 `duration` / `headMessage` 字段，查询 JSON 字段写错会让整条命令退出码非 0，误看成失败，先以 `status`/`conclusion` 判真实结果。
+
+### 59. v3.1 build 25：最高决策——大爆炸弹窗一律使用系统自带组件与语义色
+- 用户指示（原话）：「我觉得你都用系统自带的会比较好一点，你就把它当作是一个系统的弹窗。」
+- 背景：build 21～24 为「medium 档背景色保持恒定」连续试了四代方案——固定 RGB → 只依赖 `userInterfaceStyle` 的动态 provider → 固定 CGColor 写 `layer.backgroundColor` → 自绘 `BangChipView`（不用 `UILabel`），真机仍复现深色半屏白底白字（build 24 截图词块 `(244,244,244)`，与标题 `.label` 同色）。越和系统的 sheet 材质解析对抗，越偏离「系统弹窗」的观感与稳定性。
+- 决策（与最高准则「参考苹果官方及苹果官方推荐」一致）：
+  - 撤销 build 21 / 23 / 24 的全部自定义颜色代码与未提交的自绘 `BangChipView`，恢复 **build 19 验证过的纯系统语义色实现**：`UILabel` + `label.backgroundColor = on ? UIColor.tintColor : (isPunctuation ? .clear : .secondarySystemFill)`、`label.textColor = on ? .white : (isPunctuation ? .secondaryLabel : .label)`；不写 RGB、不写 CGColor、不做 `traitCollectionDidChange` 颜色刷新、`contentView.backgroundColor` 也不再显式设值。
+  - 深浅外观、sheet detent 插值、材质/变暗、圆角、手势物理感全部由系统处理，弹窗当作标准系统 sheet 看待。
+  - 保留已确认的非颜色改动：build 20 系统原生切档拖拽、build 21 词块起手任意方向划选、build 22 后台自动关弹窗、build 19 导航栏与词块渐隐分离。
+- 教训：**「背景色必须恒定」与「全用系统自带」冲突时，以系统自带为准**（Apple HIG 的系统语义色本就会随材质/层级解析，这是系统弹窗的正常行为，不要为了像素恒定去覆写系统）。以后涉及大爆炸弹窗配色，直接查 build 19 的实现，不要再从 RGB / CGColor / 自绘重新发明。
+- 版本：3.1 build 25（两处 `CURRENT_PROJECT_VERSION=25`）。**本轮用户未说「推送/编译/构建」，只做本地改动+文档，不 push、不触发 Actions。**
+- 真机确认点：弹窗观感与 build 19 一致；深浅外观下词块文字可读；切档时颜色变化属系统材质行为，不再视作需修复的 bug；手势与后台关闭未回退。
 
 ## 六、新的提问给轮转后的自己
 
